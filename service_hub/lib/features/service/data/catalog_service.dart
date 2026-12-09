@@ -111,6 +111,42 @@ class CatalogService {
     return categories;
   }
 
+  /// POST /categories — adds a category. Admin only (the backend's
+  /// `require_admin` refuses everyone else with a 403).
+  ///
+  /// The shared cache is dropped on success, so every screen that lists
+  /// categories picks the new one up on its next read instead of waiting
+  /// out the TTL.
+  Future<ServiceCategory> createCategory({
+    required String name,
+    String? description,
+  }) async {
+    final json = await _api.post('/categories', body: {
+      'name': name,
+      if (description != null && description.isNotEmpty)
+        'description': description,
+    });
+    invalidateCategoriesCache();
+    return ServiceCategory.fromJson(json as Map<String, dynamic>);
+  }
+
+  /// PATCH /categories/{id} — renames a category, or takes it out of use
+  /// with `isActive: false`. Admin only. Only the fields passed are sent.
+  Future<ServiceCategory> updateCategory(
+    int categoryId, {
+    String? name,
+    String? description,
+    bool? isActive,
+  }) async {
+    final json = await _api.patch('/categories/$categoryId', body: {
+      'name': ?name,
+      'description': ?description,
+      'is_active': ?isActive,
+    });
+    invalidateCategoriesCache();
+    return ServiceCategory.fromJson(json as Map<String, dynamic>);
+  }
+
   /// GET /services — all active services, optionally filtered by category
   /// and/or the provider's city.
   Future<List<ServiceListItem>> services({int? categoryId, String? city}) async {

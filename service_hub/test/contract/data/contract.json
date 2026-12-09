@@ -725,6 +725,47 @@
           "title": "ExchangeRequestStatus",
           "type": "string"
         },
+        "ExchangeRequestUpdateRequest": {
+          "description": "PATCH-style partial update of an own, still-open request. A field that is\nnot sent is left alone.\n\n`wanted_custom_category_label` only means anything alongside\n`wanted_category_id`: the label belongs to the «أخرى» category it was\nchosen under, so it is resolved against the category in the same request\nand ignored on its own.",
+          "properties": {
+            "offered_service_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Offered Service Id"
+            },
+            "wanted_category_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wanted Category Id"
+            },
+            "wanted_custom_category_label": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wanted Custom Category Label"
+            }
+          },
+          "title": "ExchangeRequestUpdateRequest",
+          "type": "object"
+        },
         "ForgotPasswordRequest": {
           "description": "Step 1 of password recovery: ask for a reset code by email.",
           "properties": {
@@ -4792,9 +4833,21 @@
       },
       "/api/v1/exchange-requests/me": {
         "get": {
-          "description": "«طلباتي»: the user's own requests, newest first (Group 3.3's ordering).\n\nOpt-in pagination: without `page`/`page_size` this returns every one of\nthem as a plain array, exactly as it always has.",
+          "description": "«طلباتي»: the user's own requests, newest first (Group 3.3's ordering).\n\nOpt-in pagination: without `page`/`page_size` this returns every one of\nthem as a plain array, exactly as it always has.\n\nEvery status by default. `include_closed=false` hides the withdrawn ones\nand keeps MATCHED — an agreed exchange is still the owner's business.",
           "operationId": "list_my_exchange_requests_api_v1_exchange_requests_me_get",
           "parameters": [
+            {
+              "description": "false leaves out requests the owner withdrew",
+              "in": "query",
+              "name": "include_closed",
+              "required": false,
+              "schema": {
+                "default": true,
+                "description": "false leaves out requests the owner withdrew",
+                "title": "Include Closed",
+                "type": "boolean"
+              }
+            },
             {
               "description": "1-based page. Omit (with page_size) for the whole collection.",
               "in": "query",
@@ -5017,6 +5070,62 @@
             }
           ],
           "summary": "Close Exchange Request",
+          "tags": [
+            "Exchange"
+          ]
+        },
+        "patch": {
+          "description": "Edits the current user's own request, while it is still open.\n\nPartial: only the fields sent are changed. Rejected with 409 once the\nrequest is matched or closed — see exchange_service.update_request.",
+          "operationId": "update_exchange_request_api_v1_exchange_requests__request_id__patch",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "request_id",
+              "required": true,
+              "schema": {
+                "title": "Request Id",
+                "type": "integer"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExchangeRequestUpdateRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ExchangeRequestResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "security": [
+            {
+              "OAuth2PasswordBearer": []
+            }
+          ],
+          "summary": "Update Exchange Request",
           "tags": [
             "Exchange"
           ]
@@ -9154,6 +9263,126 @@
         "is_active": true,
         "is_other": true,
         "name": "text"
+      }
+    },
+    "PATCH /api/v1/exchange-requests/{request_id}": {
+      "full": {
+        "id": 1,
+        "offered_category": {
+          "description": "text",
+          "icon_name": "text",
+          "id": 1,
+          "is_active": true,
+          "is_other": true,
+          "name": "text"
+        },
+        "offered_service": {
+          "category": {
+            "description": "text",
+            "icon_name": "text",
+            "id": 1,
+            "is_active": true,
+            "is_other": true,
+            "name": "text"
+          },
+          "cover_image_url": "text",
+          "custom_category_label": "text",
+          "display_title": "text",
+          "id": 1,
+          "is_remote": true,
+          "price": "10.50",
+          "price_unit": "text",
+          "provider": {
+            "id": 1,
+            "is_provider": true,
+            "profile": {
+              "address_label": "text",
+              "avatar_url": "text",
+              "bio": "text",
+              "city": "text",
+              "full_name": "text",
+              "latitude": 1.5,
+              "longitude": 1.5,
+              "phone_number": "text"
+            }
+          },
+          "status": "active",
+          "title": "text"
+        },
+        "status": "open",
+        "user": {
+          "id": 1,
+          "is_provider": true,
+          "profile": {
+            "address_label": "text",
+            "avatar_url": "text",
+            "bio": "text",
+            "city": "text",
+            "full_name": "text",
+            "latitude": 1.5,
+            "longitude": 1.5,
+            "phone_number": "text"
+          }
+        },
+        "wanted_category": {
+          "description": "text",
+          "icon_name": "text",
+          "id": 1,
+          "is_active": true,
+          "is_other": true,
+          "name": "text"
+        },
+        "wanted_custom_category_label": "text"
+      },
+      "nulls": {
+        "id": 1,
+        "offered_category": {
+          "description": null,
+          "icon_name": null,
+          "id": 1,
+          "is_active": true,
+          "is_other": true,
+          "name": "text"
+        },
+        "offered_service": {
+          "category": {
+            "description": null,
+            "icon_name": null,
+            "id": 1,
+            "is_active": true,
+            "is_other": true,
+            "name": "text"
+          },
+          "cover_image_url": null,
+          "custom_category_label": null,
+          "display_title": "text",
+          "id": 1,
+          "is_remote": true,
+          "price": null,
+          "price_unit": "text",
+          "provider": {
+            "id": 1,
+            "is_provider": true,
+            "profile": null
+          },
+          "status": "active",
+          "title": null
+        },
+        "status": "open",
+        "user": {
+          "id": 1,
+          "is_provider": true,
+          "profile": null
+        },
+        "wanted_category": {
+          "description": null,
+          "icon_name": null,
+          "id": 1,
+          "is_active": true,
+          "is_other": true,
+          "name": "text"
+        },
+        "wanted_custom_category_label": null
       }
     },
     "PATCH /api/v1/services/{service_id}": {

@@ -25,6 +25,26 @@ class ExchangeService {
     return ExchangeRequestModel.fromJson(json as Map<String, dynamic>);
   }
 
+  /// PATCH /exchange-requests/{id} — edits one of my own open requests.
+  ///
+  /// Partial: a field left null is not sent, so it stays as it is. The
+  /// label only counts alongside [wantedCategoryId], since it belongs to
+  /// the «أخرى» category it was chosen under; the backend ignores it on
+  /// its own. A matched or closed request is refused with 409.
+  Future<ExchangeRequestModel> updateRequest(
+    int requestId, {
+    int? offeredServiceId,
+    int? wantedCategoryId,
+    String? wantedCustomCategoryLabel,
+  }) async {
+    final json = await _api.patch('/exchange-requests/$requestId', body: {
+      'offered_service_id': ?offeredServiceId,
+      'wanted_category_id': ?wantedCategoryId,
+      'wanted_custom_category_label': ?wantedCustomCategoryLabel,
+    });
+    return ExchangeRequestModel.fromJson(json as Map<String, dynamic>);
+  }
+
   /// GET /exchange-requests — public browse list of every open request.
   ///
   /// [excludeUserId] leaves that user's own requests out, which is what
@@ -98,13 +118,23 @@ class ExchangeService {
     return '$path?$encoded';
   }
 
-  /// GET /exchange-requests/me — the current user's own requests
-  /// (any status).
+  /// GET /exchange-requests/me — the current user's own requests.
+  ///
+  /// [includeClosed] false leaves out the ones the owner deleted, which is
+  /// what «طلباتي» asks for: a deleted request should stop appearing there.
+  /// Matched requests are kept either way — an agreed exchange is still the
+  /// owner's to look at. The filter is a query parameter rather than a
+  /// filter over the result because the backend cuts the page in SQL;
+  /// dropping rows here would leave short pages.
   Future<PagedResult<ExchangeRequestModel>> listMyRequests({
     int? page,
     int? pageSize,
+    bool includeClosed = true,
   }) async {
-    final path = _withQuery('/exchange-requests/me', _pageQuery(page, pageSize));
+    final path = _withQuery('/exchange-requests/me', {
+      ..._pageQuery(page, pageSize),
+      if (!includeClosed) 'include_closed': 'false',
+    });
     return parsePagedResponse(
       await _api.get(path),
       ExchangeRequestModel.fromJson,

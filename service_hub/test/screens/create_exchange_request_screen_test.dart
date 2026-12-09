@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:service_hub/features/exchange/create_exchange_request_screen.dart';
+import 'package:service_hub/features/exchange/data/exchange_models.dart';
 import 'package:service_hub/features/exchange/data/exchange_service.dart';
 import 'package:service_hub/features/service/data/catalog_service.dart';
 import 'package:service_hub/shared/widgets/category_picker_field.dart';
@@ -32,7 +33,11 @@ RoutedBackend _backend({
       ...extra,
     });
 
-Future<void> _open(WidgetTester tester, RoutedBackend backend) async {
+Future<void> _open(
+  WidgetTester tester,
+  RoutedBackend backend, {
+  Map<String, dynamic>? editing,
+}) async {
   useTallScreen(tester);
   final store = TokenStore();
   final api = apiFor(backend, tokenStore: store);
@@ -48,6 +53,9 @@ Future<void> _open(WidgetTester tester, RoutedBackend backend) async {
                   tokenStore: store,
                   catalogService: CatalogService(apiClient: api),
                   exchangeService: ExchangeService(apiClient: api),
+                  editing: editing == null
+                      ? null
+                      : ExchangeRequestModel.fromJson(editing),
                 ),
               ),
             ),
@@ -86,8 +94,10 @@ Future<void> _type(WidgetTester tester, String query) async {
   await tester.pumpAndSettle();
 }
 
+/// Taps the form's one submit button, whatever it is labelled — «فتح الطلب»
+/// when opening a request, «حفظ التعديل» when editing one.
 Future<void> _submit(WidgetTester tester) async {
-  await tester.tap(find.text('فتح الطلب'));
+  await tester.tap(find.byType(ElevatedButton));
   await pumpFrames(tester);
 }
 
@@ -373,6 +383,69 @@ void main() {
         tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
         isNotNull,
       );
+    });
+  });
+
+  // The same form edits an existing request. exchangeRequestNoAvatar() offers
+  // service 100 and wants category 2 (كهرباء) — both already served by the
+  // fake backend above, so the prefilled form needs nothing extra.
+  group('editing an existing request', () {
+    RoutedBackend editBackend() => _backend(extra: {
+          'PATCH /exchange-requests/7': Reply(exchangeRequestNoAvatar()),
+        });
+
+    testWidgets('says it is editing, not opening', (tester) async {
+      await _open(tester, editBackend(), editing: exchangeRequestNoAvatar());
+
+      expect(find.text('تعديل طلب التبادل'), findsOneWidget);
+      expect(find.text('حفظ التعديل'), findsOneWidget);
+      expect(find.text('فتح الطلب'), findsNothing);
+    });
+
+    testWidgets('opens with the current choices already filled in',
+        (tester) async {
+      await _open(tester, editBackend(), editing: exchangeRequestNoAvatar());
+
+      // Nothing was picked by hand: both come from the request itself.
+      expect(find.text('Fix pipes'), findsOneWidget);
+      expect(find.text('كهرباء'), findsOneWidget);
+    });
+
+    testWidgets('saving sends PATCH for this request, never POST',
+        (tester) async {
+      final backend = editBackend();
+      await _open(tester, backend, editing: exchangeRequestNoAvatar());
+
+      await _submit(tester);
+
+      expect(backend.callsTo('PATCH /exchange-requests/7'), 1);
+      expect(backend.callsTo('POST /exchange-requests'), 0);
+      expect(find.text('تم تعديل الطلب!'), findsOneWidget);
+    });
+
+    testWidgets('sends what the form shows after a change', (tester) async {
+      final backend = editBackend();
+      await _open(tester, backend, editing: exchangeRequestNoAvatar());
+
+      await _choose(tester, 0, 'Paint walls');          // a different service
+      await _submit(tester);
+
+      expect(backend.lastBodyOf('PATCH /exchange-requests/7'),
+          {'offered_service_id': 101, 'wanted_category_id': 2});
+    });
+
+    testWidgets('a refusal keeps the form open with the message',
+        (tester) async {
+      final backend = _backend(extra: {
+        'PATCH /exchange-requests/7':
+            const Reply({'detail': 'يمكن تعديل الطلب المفتوح فقط'}, status: 409),
+      });
+      await _open(tester, backend, editing: exchangeRequestNoAvatar());
+
+      await _submit(tester);
+
+      expect(find.text('يمكن تعديل الطلب المفتوح فقط'), findsOneWidget);
+      expect(find.byType(CreateExchangeRequestScreen), findsOneWidget);
     });
   });
 }

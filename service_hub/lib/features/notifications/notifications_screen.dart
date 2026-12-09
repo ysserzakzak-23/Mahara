@@ -2,13 +2,37 @@ import 'package:flutter/material.dart';
 
 import 'data/notification_models.dart';
 import 'data/notification_service.dart';
+import 'notification_destination.dart';
+import '../../core/api/api_exception.dart';
+import '../../core/storage/token_store.dart';
 import '../../core/utils/error_text.dart';
+import '../booking/appointment_details_screen.dart';
+import '../booking/data/appointment_models.dart';
+import '../booking/data/appointment_service.dart';
+import '../exchange/exchange_hub_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key, this.service});
+  const NotificationsScreen({
+    super.key,
+    this.service,
+    this.appointmentService,
+    this.tokenStore,
+    this.appointmentBuilder,
+    this.exchangeBuilder,
+  });
 
-  /// Optional override, mainly so widget tests can inject a fake backend.
+  /// Optional overrides, mainly so widget tests can inject fakes.
   final NotificationService? service;
+  final AppointmentService? appointmentService;
+  final TokenStore? tokenStore;
+
+  /// Builds the screen a booking notification opens, once the booking has
+  /// been fetched and the user's side of it is known.
+  final Widget Function(Appointment appointment, bool asProvider)?
+      appointmentBuilder;
+
+  /// Builds the screen an exchange notification opens.
+  final Widget Function()? exchangeBuilder;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -20,6 +44,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   late final NotificationService _service =
       widget.service ?? NotificationService();
+  late final AppointmentService _appointments =
+      widget.appointmentService ?? AppointmentService();
+  late final TokenStore _tokenStore = widget.tokenStore ?? TokenStore();
 
   final List<AppNotification> _items = [];
 
@@ -31,6 +58,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   bool _loadingFirstPage = true;
   bool _loadingMore = false;
+
+  /// The notification whose booking is being fetched, or null. Opening needs
+  /// a request (a notification carries an id, not the booking), so without
+  /// this the row looks unresponsive and a second tap opens it twice. Holding
+  /// the id rather than a flag puts the spinner on the row that was tapped.
+  int? _openingId;
 
   /// The first page failed: nothing is on screen.
   Object? _error;
@@ -127,10 +160,69 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _tapNotification(AppNotification n) async {
+    // A booking is already being fetched: a second tap would open it twice.
+    if (_openingId != null) return;
+
     if (!n.isRead) {
       await _service.markRead(n.id);
       await _loadFirstPage();
     }
+    if (!mounted) return;
+
+    switch (destinationFor(n)) {
+      case NotificationDestination.appointment:
+        await _openAppointment(n.id, n.relatedEntityId!);
+      case NotificationDestination.exchange:
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                widget.exchangeBuilder?.call() ?? const ExchangeHubScreen(),
+          ),
+        );
+      case NotificationDestination.none:
+        break;
+    }
+  }
+
+  /// Fetches the booking a notification points at, then opens it on the
+  /// right side — the same appointment reads differently to its customer
+  /// and to its provider.
+  ///
+  /// A notification outlives what it refers to, so the fetch legitimately
+  /// fails: the booking may be gone (404), or belong to an account the user
+  /// has since been removed from (403). Both surface as a message, which is
+  /// honest, rather than as an empty or wrong screen.
+  Future<void> _openAppointment(int notificationId, int appointmentId) async {
+    setState(() => _openingId = notificationId);
+    try {
+      final appointment = await _appointments.byId(appointmentId);
+      final userId = await _tokenStore.currentUserId;
+      if (!mounted) return;
+
+      final asProvider = userId == appointment.provider.id;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              widget.appointmentBuilder?.call(appointment, asProvider) ??
+              AppointmentDetailsScreen(
+                appointment: appointment,
+                asProvider: asProvider,
+              ),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (mounted) _showMessage(e.message);
+    } catch (error) {
+      if (mounted) _showMessage(errorText(error));
+    } finally {
+      if (mounted) setState(() => _openingId = null);
+    }
+  }
+
+  void _showMessage(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   IconData _iconFor(String type) {
@@ -227,6 +319,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               n.message,
               style: TextStyle(color: n.isRead ? null : Colors.black),
             ),
+            trailing: _openingId == n.id
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
             onTap: () => _tapNotification(n),
           ),
         );

@@ -15,6 +15,7 @@ from app.schemas.exchange import (
     ExchangeRequestCreateRequest,
     ExchangeRequestRankedResponse,
     ExchangeRequestResponse,
+    ExchangeRequestUpdateRequest,
 )
 from app.schemas.pagination import Page, PageParams, page_or_list, page_params
 from app.services import exchange_service
@@ -133,6 +134,9 @@ def list_my_interests(
 )
 def list_my_exchange_requests(
     params: PageParams = Depends(page_params()),
+    include_closed: bool = Query(
+        True, description="false leaves out requests the owner withdrew"
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ExchangeRequestResponse] | Page[ExchangeRequestResponse]:
@@ -141,9 +145,12 @@ def list_my_exchange_requests(
 
     Opt-in pagination: without `page`/`page_size` this returns every one of
     them as a plain array, exactly as it always has.
+
+    Every status by default. `include_closed=false` hides the withdrawn ones
+    and keeps MATCHED — an agreed exchange is still the owner's business.
     """
     requests, has_next = exchange_service.list_my_requests_page(
-        db, current_user, params=params
+        db, current_user, params=params, include_closed=include_closed
     )
     items = [ExchangeRequestResponse.model_validate(r) for r in requests]
     return page_or_list(items, params, has_next)
@@ -165,6 +172,23 @@ def get_matches_for_request(
         DirectMatchResponse(match_type="direct", other_request=ExchangeRequestResponse.model_validate(m))
         for m in matches
     ]
+
+
+@router.patch("/{request_id}", response_model=ExchangeRequestResponse)
+def update_exchange_request(
+    request_id: int,
+    payload: ExchangeRequestUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ExchangeRequestResponse:
+    """
+    Edits the current user's own request, while it is still open.
+
+    Partial: only the fields sent are changed. Rejected with 409 once the
+    request is matched or closed — see exchange_service.update_request.
+    """
+    request = exchange_service.update_request(db, request_id, current_user, payload)
+    return ExchangeRequestResponse.model_validate(request)
 
 
 @router.delete("/{request_id}", status_code=204)

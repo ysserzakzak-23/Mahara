@@ -38,6 +38,18 @@ class AppointmentService {
     return parsePagedResponse(json, Appointment.fromJson);
   }
 
+  /// GET /appointments/{id} — one booking, by id.
+  ///
+  /// Used when something hands over an id rather than a loaded booking —
+  /// opening the appointment a notification refers to, for instance. The
+  /// backend answers 403 to anyone who is neither its customer nor its
+  /// provider, and 404 once it is gone: a notification outlives the thing it
+  /// points at, so callers must expect that rather than assume it resolves.
+  Future<Appointment> byId(int id) async {
+    final json = await _api.get('/appointments/$id');
+    return Appointment.fromJson(json as Map<String, dynamic>);
+  }
+
   /// POST /appointments — request a booking for a service.
   ///
   /// [startTime]/[endTime] must be explicit UTC `DateTime`s (built with

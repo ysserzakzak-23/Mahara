@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:service_hub/features/profile/data/public_profile_service.dart';
 import 'package:service_hub/features/profile/provider_profile_screen.dart';
 import 'package:service_hub/features/service/data/catalog_service.dart';
-import 'package:service_hub/features/service/data/portfolio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fixtures.dart';
@@ -55,7 +54,6 @@ Future<List<Uri>> _open(
       title: title ?? 'ملف المزوّد',
       publicProfileService: PublicProfileService(apiClient: api),
       catalogService: CatalogService(apiClient: api),
-      portfolioService: PortfolioService(apiClient: api),
       detailsBuilder: (id) => Scaffold(appBar: AppBar(), body: Text('DETAILS $id')),
       urlLauncher: (uri) async {
         launched.add(uri);
@@ -126,33 +124,24 @@ void main() {
     });
   });
 
-  group('previous work', () {
-    testWidgets('empty message', (tester) async {
-      await _open(tester, _backend());
-      expect(find.text('لا توجد صور أعمال سابقة بعد.'), findsOneWidget);
-    });
-
-    testWidgets('combines the photos of every service in one grid', (tester) async {
+  group('previous work moved to the service', () {
+    // The gallery lives on each service's details screen now — the photos
+    // have always been stored per service, so a pooled grid here could not
+    // say which service any of them was for. See
+    // service_details_screen_test.dart for what replaced these.
+    testWidgets('no gallery, and no request for one', (tester) async {
       final backend = _backend(
         services: [_service(100, 'Fix pipes'), _service(101, 'Paint walls')],
         photos: [_photo(1), _photo(2)],
-        extra: {'GET /services/101/portfolio': Reply([_photo(3)])},
       );
       await _open(tester, backend);
 
-      expect(find.byType(GridView), findsOneWidget);
-      expect(find.byType(Image), findsNWidgets(3));
-    });
-
-    testWidgets('a service whose gallery fails does not hide the others', (tester) async {
-      final backend = _backend(
-        services: [_service(100, 'Fix pipes'), _service(101, 'Paint walls')],
-        photos: [_photo(1)],
-        extra: {'GET /services/101/portfolio': const Reply({'detail': 'x'}, status: 500)},
-      );
-      await _open(tester, backend);
-
-      expect(find.byType(Image), findsNWidgets(1));
+      expect(find.text('أعمال سابقة'), findsNothing);
+      expect(find.text('لا توجد صور أعمال سابقة بعد.'), findsNothing);
+      expect(find.byType(GridView), findsNothing);
+      // It used to cost one request per service to build that one grid.
+      expect(backend.callsTo('GET /services/100/portfolio'), 0);
+      expect(backend.callsTo('GET /services/101/portfolio'), 0);
     });
   });
 

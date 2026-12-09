@@ -4,19 +4,29 @@ import '../../core/api/api_exception.dart';
 import '../../core/storage/token_store.dart';
 import '../service/data/catalog_service.dart';
 import '../service/data/service_models.dart';
+import 'data/exchange_models.dart';
 import 'data/exchange_service.dart';
 import '../../core/utils/error_text.dart';
 import '../../shared/widgets/category_picker_field.dart';
 
 /// "اطلب" — opens a new ExchangeRequest: "I'm offering [one of my services]
 /// and want something in [category] in return."
+///
+/// Pass [editing] to change an existing request instead of opening one. It is
+/// the same form either way — the fields, the validation and the «أخرى» rule
+/// are identical, so a second screen would only be this one with two words
+/// swapped. Only an open request can be edited; the backend refuses the rest.
 class CreateExchangeRequestScreen extends StatefulWidget {
   const CreateExchangeRequestScreen({
     super.key,
     this.tokenStore,
     this.catalogService,
     this.exchangeService,
+    this.editing,
   });
+
+  /// The request being edited, or null to open a new one.
+  final ExchangeRequestModel? editing;
 
   /// Optional overrides, mainly so widget tests can inject a fake backend.
   final TokenStore? tokenStore;
@@ -42,9 +52,19 @@ class _CreateExchangeRequestScreenState
   int? _wantedCategoryId;
   bool _submitting = false;
   List<ServiceCategory> _categories = [];
+  /// True while editing an existing request rather than opening a new one.
+  bool get _isEditing => widget.editing != null;
+
   @override
   void initState() {
     super.initState();
+    final editing = widget.editing;
+    if (editing != null) {
+      _offeredServiceId = editing.offeredService.id;
+      _wantedCategoryId = editing.wantedCategory.id;
+      _wantedCustomCategoryLabelController.text =
+          editing.wantedCustomCategoryLabel ?? '';
+    }
     _formDataFuture = _loadFormData();
     _formDataFuture.then(
       (data) {
@@ -113,15 +133,26 @@ class _CreateExchangeRequestScreenState
 
     setState(() => _submitting = true);
     try {
-      await _exchange.createRequest(
-        offeredServiceId: _offeredServiceId!,
-        wantedCategoryId: _wantedCategoryId!,
-        wantedCustomCategoryLabel: _selectedWantedCategory?.isOther == true
-            ? wantedCustomCategoryLabel
-            : null,
-      );
+      final label = _selectedWantedCategory?.isOther == true
+          ? wantedCustomCategoryLabel
+          : null;
+      final editing = widget.editing;
+      if (editing != null) {
+        await _exchange.updateRequest(
+          editing.id,
+          offeredServiceId: _offeredServiceId!,
+          wantedCategoryId: _wantedCategoryId!,
+          wantedCustomCategoryLabel: label,
+        );
+      } else {
+        await _exchange.createRequest(
+          offeredServiceId: _offeredServiceId!,
+          wantedCategoryId: _wantedCategoryId!,
+          wantedCustomCategoryLabel: label,
+        );
+      }
       if (!mounted) return;
-      _showMessage('تم فتح طلب التبادل!');
+      _showMessage(_isEditing ? 'تم تعديل الطلب!' : 'تم فتح طلب التبادل!');
       Navigator.pop(context, true);
     } on ApiException catch (e) {
       _showMessage(e.message);
@@ -134,7 +165,7 @@ class _CreateExchangeRequestScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text("طلب تبادل جديد"),
+        title: Text(_isEditing ? "تعديل طلب التبادل" : "طلب تبادل جديد"),
         titleSpacing: -2,
         backgroundColor: const Color.fromARGB(0, 77, 75, 75),
       ),
@@ -230,9 +261,9 @@ class _CreateExchangeRequestScreenState
                             color: Colors.white,
                           ),
                         )
-                      : const Text(
-                          "فتح الطلب",
-                          style: TextStyle(color: Colors.white),
+                      : Text(
+                          _isEditing ? "حفظ التعديل" : "فتح الطلب",
+                          style: const TextStyle(color: Colors.white),
                         ),
                 ),
               ],

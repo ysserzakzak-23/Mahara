@@ -81,6 +81,48 @@ void main() {
     expect(backend.last.headers['Authorization'], 'Bearer acc');
   });
 
+  test('listMyRequests can ask for the deleted ones to be left out', () async {
+    final backend = FakeBackend([exchangeRequestJson()]);
+    await serviceFor(backend).listMyRequests(includeClosed: false);
+
+    expect(backend.last.url.queryParameters['include_closed'], 'false');
+  });
+
+  test('listMyRequests sends no such filter unless asked', () async {
+    final backend = FakeBackend([exchangeRequestJson()]);
+    await serviceFor(backend).listMyRequests();
+
+    expect(
+        backend.last.url.queryParameters.containsKey('include_closed'), isFalse);
+  });
+
+  test('updateRequest PATCHes only the fields given', () async {
+    final backend = FakeBackend(exchangeRequestJson());
+    await serviceFor(backend).updateRequest(7, wantedCategoryId: 4);
+
+    expect(backend.last.method, 'PATCH');
+    expect(backend.last.url.path, endsWith('/exchange-requests/7'));
+    // offered_service_id was not passed, so it must not be sent at all: the
+    // backend leaves alone what it is not told about.
+    expect(backend.lastJsonBody, {'wanted_category_id': 4});
+  });
+
+  test('updateRequest sends the «أخرى» label alongside its category', () async {
+    final backend = FakeBackend(exchangeRequestJson());
+    await serviceFor(backend).updateRequest(
+      7,
+      offeredServiceId: 100,
+      wantedCategoryId: 9,
+      wantedCustomCategoryLabel: 'سباك',
+    );
+
+    expect(backend.lastJsonBody, {
+      'offered_service_id': 100,
+      'wanted_category_id': 9,
+      'wanted_custom_category_label': 'سباك',
+    });
+  });
+
   test('matchesForRequest parses direct matches', () async {
     final backend = FakeBackend([
       {'match_type': 'direct', 'other_request': exchangeRequestJson()},

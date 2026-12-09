@@ -264,6 +264,21 @@ def test_my_requests_still_hold_only_mine_and_every_status(client):
     assert set(listed) == {10, 20, 21, 30, 31, 40, 41}   # closed/matched kept
 
 
+def test_include_closed_false_drops_the_withdrawn_ones_only(client):
+    """What «طلباتي» in the app asks for: a request the owner withdrew is
+    gone, while 41 — MATCHED, an agreed exchange — is still theirs to see."""
+    listed = ids(client.get(f"{REQUESTS_PATH}?include_closed=false", headers=auth(ME)))
+
+    assert 40 not in listed                              # the CLOSED one
+    assert 41 in listed                                  # the MATCHED one stays
+    assert set(listed) == {10, 20, 21, 30, 31, 41}
+
+
+def test_the_closed_filter_is_off_by_default(client):
+    """Nothing that asks without the flag sees a change."""
+    assert ids(client.get(REQUESTS_PATH, headers=auth(ME))) == my_requests(client)
+
+
 def test_another_user_gets_their_own_requests_in_their_own_order(client):
     assert my_requests(client, user=OTHER) == [900]
     assert my_requests(client, user=THIRD) == [901]

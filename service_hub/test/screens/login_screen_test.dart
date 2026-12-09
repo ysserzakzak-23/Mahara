@@ -30,10 +30,19 @@ Widget _app(RoutedBackend backend) {
         tokenStore: store,
       ),
       homeBuilder: (_) => const Scaffold(body: Text('HOME SCREEN')),
+      adminBuilder: (_) => const Scaffold(body: Text('ADMIN CONSOLE')),
       pushSetup: () async => _pushSetupCalls++,
     ),
   );
 }
+
+Map<String, dynamic> _me({String role = 'user'}) => {
+      'id': 1,
+      'email': 'a@b.com',
+      'role': role,
+      'is_provider': false,
+      'is_active': true,
+    };
 
 Future<void> _fillAndSubmit(WidgetTester tester,
     {String email = 'a@b.com', String password = 'Secret123!'}) async {
@@ -55,6 +64,48 @@ void main() {
     expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('تسجيل الدخول'), findsOneWidget);
     expect(find.text('إنشاء حساب'), findsOneWidget);
+  });
+
+  group('where an account lands', () {
+    testWidgets('an admin goes straight to the console, never the marketplace',
+        (tester) async {
+      final backend = RoutedBackend({
+        'POST /auth/login': const Reply(_tokens),
+        'GET /users/me': Reply(_me(role: 'admin')),
+      });
+      await tester.pumpWidget(_app(backend));
+      await _fillAndSubmit(tester);
+      await pumpFrames(tester);
+
+      expect(find.text('ADMIN CONSOLE'), findsOneWidget);
+      expect(find.text('HOME SCREEN'), findsNothing);
+    });
+
+    testWidgets('a normal account still goes to the marketplace', (tester) async {
+      final backend = RoutedBackend({
+        'POST /auth/login': const Reply(_tokens),
+        'GET /users/me': Reply(_me()),
+      });
+      await tester.pumpWidget(_app(backend));
+      await _fillAndSubmit(tester);
+      await pumpFrames(tester);
+
+      expect(find.text('HOME SCREEN'), findsOneWidget);
+      expect(find.text('ADMIN CONSOLE'), findsNothing);
+    });
+
+    testWidgets('a role that cannot be read still lets the user in (home)',
+        (tester) async {
+      final backend = RoutedBackend({
+        'POST /auth/login': const Reply(_tokens),
+        'GET /users/me': const Reply({'detail': 'down'}, status: 500),
+      });
+      await tester.pumpWidget(_app(backend));
+      await _fillAndSubmit(tester);
+      await pumpFrames(tester);
+
+      expect(find.text('HOME SCREEN'), findsOneWidget);
+    });
   });
 
   testWidgets('the tagline calls MAHARA an app, not a platform', (tester) async {

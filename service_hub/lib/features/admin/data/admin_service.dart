@@ -69,6 +69,12 @@ class AdminService {
     return AdminServiceListing.fromJson(json as Map<String, dynamic>);
   }
 
+  /// DELETE /services/{id} — removes a listing for good. The backend lets
+  /// the owning provider or an admin do this (app/routers/services.py), so
+  /// no admin-only endpoint is needed; the screen asks for confirmation
+  /// first because nothing brings the listing back.
+  Future<void> deleteService(int serviceId) => _api.delete('/services/$serviceId');
+
   /// [path] with the filters plus the pagination parameters, which are left
   /// out entirely when not asked for — that absence is what keeps the
   /// legacy array response.

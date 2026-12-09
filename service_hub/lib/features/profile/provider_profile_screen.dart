@@ -8,7 +8,6 @@ import '../../core/utils/phone_utils.dart';
 import '../../shared/widgets/full_screen_image_viewer.dart';
 import '../../shared/widgets/whatsapp_glyph.dart';
 import '../service/data/catalog_service.dart';
-import '../service/data/portfolio_service.dart';
 import '../service/data/service_models.dart';
 import '../service/service_details_screen.dart';
 import 'data/public_profile_service.dart';
@@ -25,7 +24,6 @@ class ProviderProfileScreen extends StatefulWidget {
   /// Optional overrides, mainly so widget tests can inject a fake backend.
   final PublicProfileService? publicProfileService;
   final CatalogService? catalogService;
-  final PortfolioService? portfolioService;
   final Widget Function(int serviceId)? detailsBuilder;
   final Future<bool> Function(Uri uri)? urlLauncher;
 
@@ -38,7 +36,6 @@ class ProviderProfileScreen extends StatefulWidget {
     this.title = 'ملف المزوّد',
     this.publicProfileService,
     this.catalogService,
-    this.portfolioService,
     this.detailsBuilder,
     this.urlLauncher,
   });
@@ -52,8 +49,6 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
       widget.publicProfileService ?? PublicProfileService();
   late final CatalogService _catalog =
       widget.catalogService ?? CatalogService();
-  late final PortfolioService _portfolio =
-      widget.portfolioService ?? PortfolioService();
 
   late Future<ServiceProvider> _profileFuture;
   late Future<List<ServiceListItem>> _servicesFuture;
@@ -66,22 +61,6 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
     // Only listened to once the profile has loaded; if it fails first, don't
     // report it as unhandled (the FutureBuilder shows the error later).
     _servicesFuture.ignore();
-  }
-
-  /// Combines the portfolio galleries of every service this provider offers
-  /// into a single "previous work" grid for their profile.
-  Future<List<PortfolioItem>> _loadCombinedPortfolio(
-      List<ServiceListItem> services) async {
-    final all = <PortfolioItem>[];
-    for (final s in services) {
-      try {
-        all.addAll(await _portfolio.list(s.id));
-      } catch (_) {
-        // A single service's portfolio failing to load shouldn't blank out
-        // the rest of the gallery.
-      }
-    }
-    return all;
   }
 
   Future<void> _openWhatsApp(String phoneNumber) async {
@@ -270,65 +249,14 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
                         },
                       ),
                     ),
-                  const SizedBox(height: 15),
-                  const Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      "أعمال سابقة",
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FutureBuilder<List<PortfolioItem>>(
-                    future: _loadCombinedPortfolio(services),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const LinearProgressIndicator();
-                      }
-                      final items = snapshot.data ?? [];
-                      if (items.isEmpty) {
-                        return const Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text("لا توجد صور أعمال سابقة بعد."),
-                        );
-                      }
-                      return GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                        ),
-                        itemCount: items.length,
-                        itemBuilder: (_, i) => GestureDetector(
-                          onTap: () => Navigator.of(context).push(
-                            FullScreenImageViewer.route(
-                              imageUrl: ApiConfig.resolveUrl(items[i].imageUrl),
-                            ),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image.network(
-                              ApiConfig.resolveUrl(items[i].imageUrl),
-                              fit: BoxFit.cover,
-                              // A tile of the 3-column grid.
-                              cacheWidth: decodePixels(
-                                context,
-                                MediaQuery.sizeOf(context).width / 3,
-                              ),
-                              errorBuilder: (_, _, _) => Container(
-                                color: Colors.grey.shade300,
-                                child: const Icon(Icons.broken_image),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                  // The «أعمال سابقة» gallery used to sit here, pooling the
+                  // photos of every service this provider offers. It now
+                  // lives on each service's own details screen, where the
+                  // photos belong — they have always been stored per service
+                  // (GET /services/{id}/portfolio), so a pooled gallery told
+                  // a visitor that work had been done without saying for
+                  // which service. It also cost one request per service to
+                  // build this one list.
                 ],
               );
             },

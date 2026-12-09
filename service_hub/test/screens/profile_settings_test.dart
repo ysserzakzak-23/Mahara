@@ -1,6 +1,5 @@
 // The top-left controls of «حسابي»: the day/night switch (live, saved across
-// restarts) and the ⚙️ whose menu holds «تسجيل الخروج» (only after
-// confirmation).
+// restarts) and the mirrored logout icon (only after confirmation).
 //
 // These run through the real MyApp, so the real wiring is exercised: Arabic
 // locale / RTL, appTheme + darkAppTheme, and ThemeController driving
@@ -36,18 +35,11 @@ RoutedBackend _backend() => RoutedBackend({
     });
 
 final _switch = find.byKey(const Key('dark-mode-switch'));
-final _gear = find.byKey(const Key('profile-settings'));
-final _logoutItem = find.byKey(const Key('settings-logout'));
+final _logout = find.byKey(const Key('profile-logout'));
 
-Future<void> _openMenu(WidgetTester tester) async {
-  await tester.tap(_gear);
-  await tester.pumpAndSettle();
-}
-
-/// ⚙️ → «تسجيل الخروج»: opens the confirmation dialog.
+/// The logout icon opens the confirmation dialog directly.
 Future<void> _openLogoutDialog(WidgetTester tester) async {
-  await _openMenu(tester);
-  await tester.tap(_logoutItem);
+  await tester.tap(_logout);
   await tester.pumpAndSettle();
 }
 
@@ -100,66 +92,57 @@ void main() {
   tearDown(() => ThemeController.mode.value = ThemeMode.light);
 
   group('the app bar of «حسابي»', () {
-    testWidgets('⚙️ in the top-left corner, the switch right next to it', (tester) async {
+    testWidgets('logout icon in the top-left corner, the switch right next to it',
+        (tester) async {
       await _openApp(tester);
       final appBar = find.byType(AppBar);
 
-      expect(find.descendant(of: appBar, matching: _gear), findsOneWidget);
+      expect(find.descendant(of: appBar, matching: _logout), findsOneWidget);
       expect(find.descendant(of: appBar, matching: _switch), findsOneWidget);
       expect(find.text('حسابي'), findsOneWidget);
-      expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
-      // Logout is inside the menu, not in the app bar.
-      expect(find.byIcon(Icons.logout_rounded), findsNothing);
-      expect(find.byKey(const Key('profile-logout')), findsNothing);
+      // No ⚙️ and no pop-up menu.
+      expect(find.byIcon(Icons.settings_outlined), findsNothing);
+      expect(find.byType(MenuAnchor), findsNothing);
+      expect(find.byIcon(Icons.logout_rounded), findsOneWidget);
 
-      final gear = tester.getRect(_gear);
+      final logout = tester.getRect(_logout);
       final toggle = tester.getRect(_switch);
-      expect(gear.left, lessThan(30)); // the corner
-      expect(gear.top, lessThan(80));
-      // Side by side: the switch is just to the right of the ⚙️, centred on
-      // the same line.
-      expect(toggle.left, greaterThanOrEqualTo(gear.right));
-      expect(toggle.left - gear.right, lessThan(12));
-      expect(toggle.center.dy, closeTo(gear.center.dy, 1));
+      expect(logout.left, lessThan(30)); // the corner
+      expect(logout.top, lessThan(80));
+      // Side by side: the switch is just to the right of the icon, centred
+      // on the same line.
+      expect(toggle.left, greaterThanOrEqualTo(logout.right));
+      expect(toggle.left - logout.right, lessThan(12));
+      expect(toggle.center.dy, closeTo(logout.center.dy, 1));
       // The title stays on the right (start side in RTL), clear of both.
       expect(tester.getRect(find.text('حسابي')).left, greaterThan(toggle.right));
-      expect(tester.widget<IconButton>(_gear).tooltip, 'الإعدادات');
+      expect(tester.widget<IconButton>(_logout).tooltip, 'تسجيل الخروج');
     });
 
-    testWidgets('the ⚙️ opens a small menu with just «تسجيل الخروج», not a new page',
+    testWidgets('the logout icon is red and mirrored so its arrow points left',
         (tester) async {
       await _openApp(tester);
-      await _openMenu(tester);
 
-      expect(_logoutItem, findsOneWidget);
-      expect(find.byType(MenuItemButton), findsOneWidget); // nothing else in it
-      expect(find.text('تسجيل الخروج'), findsOneWidget);
-      // Red text with the (unmirrored) logout icon, like the design.
-      final label = tester.widget<Text>(find.text('تسجيل الخروج'));
-      expect(label.style!.color, Colors.red.shade400);
-      final icon = tester.widget<Icon>(
-          find.descendant(of: _logoutItem, matching: find.byIcon(Icons.logout_rounded)));
-      expect(icon.color, Colors.red.shade400);
-      expect(find.ancestor(of: find.byIcon(Icons.logout_rounded), matching: find.byType(Transform)),
-          findsNothing);
-      // RTL: icon on the right of the text.
-      expect(tester.getCenter(find.byIcon(Icons.logout_rounded)).dx,
-          greaterThan(tester.getCenter(find.text('تسجيل الخروج')).dx));
+      final flip = find.descendant(
+          of: _logout, matching: find.byKey(const Key('profile-logout-icon')));
+      expect(flip, findsOneWidget);
+      // Transform.flip(flipX: true) = a horizontal mirror (x scaled by -1).
+      final transform = tester.widget<Transform>(flip).transform;
+      expect(transform.entry(0, 0), -1);
+      expect(transform.entry(1, 1), 1);
+      final icon = find.descendant(of: flip, matching: find.byIcon(Icons.logout_rounded));
+      expect(icon, findsOneWidget);
+      expect(tester.widget<Icon>(icon).color, Colors.red.shade400);
+    });
 
-      // Same page underneath: nothing was pushed.
+    testWidgets('tapping it opens the confirmation directly (no menu, no new page)',
+        (tester) async {
+      await _openApp(tester);
+      await _openLogoutDialog(tester);
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(MenuItemButton), findsNothing);
       expect(find.byType(ProfileScreen), findsOneWidget);
-      expect(tester.state<NavigatorState>(find.byType(Navigator).first).canPop(), isFalse);
-
-      // Compact, below the ⚙️, and not glued to the screen edge.
-      final menu = tester.getRect(_logoutItem);
-      expect(menu.width, lessThan(260));
-      expect(menu.left, greaterThanOrEqualTo(8));
-      expect(menu.right, lessThanOrEqualTo(390));
-      expect(menu.top, greaterThan(tester.getRect(_gear).top));
-
-      await tester.tap(_gear); // closes again
-      await tester.pumpAndSettle();
-      expect(_logoutItem, findsNothing);
     });
 
     for (final size in const [Size(320, 568), Size(414, 896), Size(800, 1280)]) {
@@ -167,14 +150,8 @@ void main() {
         await _openApp(tester, size: size);
         expect(tester.takeException(), isNull);
         expect(_switch.hitTestable(), findsOneWidget);
-        expect(_gear.hitTestable(), findsOneWidget);
+        expect(_logout.hitTestable(), findsOneWidget);
         expect(find.text('حسابي').hitTestable(), findsOneWidget);
-
-        await _openMenu(tester);
-        final menu = tester.getRect(_logoutItem);
-        expect(menu.left, greaterThanOrEqualTo(0));
-        expect(menu.right, lessThanOrEqualTo(size.width));
-        expect(tester.takeException(), isNull);
       });
     }
   });
@@ -235,12 +212,9 @@ void main() {
       await _openApp(tester);
       await _toggle(tester);
 
-      await _openMenu(tester);
-      // The menu follows the dark theme too.
-      expect(Theme.of(tester.element(_logoutItem)).brightness, Brightness.dark);
-      expect(tester.widget<Text>(find.text('تسجيل الخروج')).style!.color, Colors.red.shade300);
-      await tester.tap(_logoutItem);
-      await tester.pumpAndSettle();
+      // The logout icon follows the dark theme too (lighter red).
+      expect(tester.widget<Icon>(find.byIcon(Icons.logout_rounded)).color, Colors.red.shade300);
+      await _openLogoutDialog(tester);
       expect(Theme.of(tester.element(find.byType(AlertDialog))).brightness, Brightness.dark);
 
       final cancelText = tester.widget<RichText>(find.descendant(

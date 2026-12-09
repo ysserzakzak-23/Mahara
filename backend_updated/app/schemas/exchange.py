@@ -15,6 +15,21 @@ class ExchangeRequestCreateRequest(BaseModel):
     wanted_category_id: int
     wanted_custom_category_label: Optional[str] = Field(default=None, max_length=100)
 
+
+class ExchangeRequestUpdateRequest(BaseModel):
+    """
+    PATCH-style partial update of an own, still-open request. A field that is
+    not sent is left alone.
+
+    `wanted_custom_category_label` only means anything alongside
+    `wanted_category_id`: the label belongs to the «أخرى» category it was
+    chosen under, so it is resolved against the category in the same request
+    and ignored on its own.
+    """
+    offered_service_id: Optional[int] = None
+    wanted_category_id: Optional[int] = None
+    wanted_custom_category_label: Optional[str] = Field(default=None, max_length=100)
+
 class ExchangeRequestResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -8,6 +8,7 @@ import 'core/push/push_notification_service.dart';
 import 'core/api/api_client.dart';
 import 'core/api/api_exception.dart';
 import 'core/theme/app_theme.dart';
+import 'features/admin/admin_dashboard_screen.dart';
 import 'features/auth/data/auth_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/home/home_screen.dart';
@@ -39,6 +40,7 @@ class MyApp extends StatefulWidget {
     this.authService,
     this.pushSetup,
     this.homeBuilder,
+    this.adminBuilder,
   });
 
   /// Whether the app is presented inside the simulated iPhone 13 frame.
@@ -55,6 +57,9 @@ class MyApp extends StatefulWidget {
   final AuthService? authService;
   final Future<void> Function()? pushSetup;
   final WidgetBuilder? homeBuilder;
+
+  /// Where an admin account lands instead of [homeBuilder].
+  final WidgetBuilder? adminBuilder;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -128,25 +133,31 @@ class _MyAppState extends State<MyApp> {
           authService: _authService,
           pushSetup: widget.pushSetup,
           homeBuilder: widget.homeBuilder,
+          adminBuilder: widget.adminBuilder,
         ),
       ),
     );
   }
 }
 
-/// Decides the first screen: Home when the stored session still works,
-/// Login otherwise.
+/// What the stored session opens on.
+enum _Landing { login, home, admin }
+
+/// Decides the first screen: the admin console for an admin account, Home
+/// for everyone else whose stored session still works, Login otherwise.
 class _Bootstrap extends StatefulWidget {
   const _Bootstrap({
     super.key,
     required this.authService,
     this.pushSetup,
     this.homeBuilder,
+    this.adminBuilder,
   });
 
   final AuthService authService;
   final Future<void> Function()? pushSetup;
   final WidgetBuilder? homeBuilder;
+  final WidgetBuilder? adminBuilder;
 
   @override
   State<_Bootstrap> createState() => _BootstrapState();
@@ -154,15 +165,15 @@ class _Bootstrap extends StatefulWidget {
 
 class _BootstrapState extends State<_Bootstrap> {
   late final AuthService _authService = widget.authService;
-  late Future<bool> _sessionCheck;
+  late Future<_Landing> _sessionCheck;
 
   @override
   void initState() {
     super.initState();
-    _sessionCheck = _hasValidSession();
+    _sessionCheck = _restoreSession();
   }
 
-  /// True when the app should open on Home.
+  /// Which screen the app should open on.
   ///
   /// The stored access token lasts 30 minutes, so after any real break it
   /// is expired on launch. That alone is NOT the end of the session: the
@@ -170,29 +181,32 @@ class _BootstrapState extends State<_Bootstrap> {
   /// simply succeeds (one refresh, shared by anything else starting up).
   /// The user is sent back to Login only when the server refuses the
   /// session itself — never because the server could not be reached.
-  Future<bool> _hasValidSession() async {
-    if (!await _authService.isLoggedIn) return false;
+  Future<_Landing> _restoreSession() async {
+    if (!await _authService.isLoggedIn) return _Landing.login;
     try {
-      await _authService.currentUser();
+      final user = await _authService.currentUser();
       // Fire-and-forget: don't block showing Home on push registration.
       unawaited((widget.pushSetup ?? PushNotificationService().initialize)());
-      return true;
+      return user.isAdmin ? _Landing.admin : _Landing.home;
     } on ApiException catch (e) {
       if (e.isUnauthorized) {
         // The refresh token was refused too (ApiClient has already cleared
         // the tokens; this covers a session refused without a refresh).
         await _authService.logout();
-        return false;
+        return _Landing.login;
       }
       // Server down, no network, a 500: the session is untouched, so keep
       // the user signed in rather than logging them out over a bad moment.
-      return true;
+      // Which role this account has is only known from the server (the
+      // token carries just the user id), so this opens the marketplace;
+      // an admin reaches the console on the next start that gets through.
+      return _Landing.home;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
+    return FutureBuilder<_Landing>(
       future: _sessionCheck,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -200,9 +214,13 @@ class _BootstrapState extends State<_Bootstrap> {
             body: Center(child: CircularProgressIndicator()),
           );
         }
-        return snapshot.data == true
-            ? (widget.homeBuilder?.call(context) ?? const HomeScreen())
-            : const LoginScreen();
+        return switch (snapshot.data) {
+          _Landing.admin =>
+            widget.adminBuilder?.call(context) ?? const AdminDashboardScreen(),
+          _Landing.home =>
+            widget.homeBuilder?.call(context) ?? const HomeScreen(),
+          _ => const LoginScreen(),
+        };
       },
     );
   }

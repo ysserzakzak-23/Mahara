@@ -2,7 +2,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from app.models.exchange import (
     ExchangeProposal,
     ExchangeProposalStatus,
@@ -10,7 +15,11 @@ from app.models.exchange import (
     ExchangeRequestStatus,
 )
 from app.models.notification import NotificationType
-from app.schemas.exchange import ExchangeProposalCreateRequest, ExchangeRequestCreateRequest
+from app.schemas.exchange import (
+    ExchangeProposalCreateRequest,
+    ExchangeRequestCreateRequest,
+    ExchangeRequestUpdateRequest,
+)
 from app.services import exchange_service as svc
 
 OWNER, OTHER = 10, 20
@@ -120,6 +129,117 @@ def test_non_owner_cannot_close_request(db, monkeypatch):
     with pytest.raises(PermissionDeniedError):
         svc.close_request(db, 1, SimpleNamespace(id=OTHER))
     assert request.status == ExchangeRequestStatus.OPEN
+
+
+# ================================================================ update_request
+
+@pytest.fixture
+def edit_env(monkeypatch):
+    """A request of OWNER's, plus a service OWNER owns and a plain category."""
+    request = req(1, OWNER, offered=1, wanted=2)
+    service = SimpleNamespace(id=77, provider_id=OWNER, category_id=5)
+    monkeypatch.setattr(svc, "get_request_by_id", lambda db, rid: request)
+    monkeypatch.setattr(svc, "get_service_by_id", lambda db, sid: service)
+    monkeypatch.setattr(
+        svc, "get_category_by_id", lambda db, cid: SimpleNamespace(id=cid, is_other=False)
+    )
+    monkeypatch.setattr(svc, "_resolve_custom_category_label", lambda cat, label: label)
+    return request
+
+
+def test_changing_the_offered_service_moves_its_category_too(db, edit_env):
+    """offered_category is a copy of the service's own, never chosen apart."""
+    svc.update_request(
+        db, 1, SimpleNamespace(id=OWNER),
+        ExchangeRequestUpdateRequest(offered_service_id=77),
+    )
+
+    assert edit_env.offered_service_id == 77
+    assert edit_env.offered_category_id == 5
+    db.commit.assert_called_once()
+
+
+def test_changing_the_wanted_category_resolves_its_label(db, edit_env):
+    svc.update_request(
+        db, 1, SimpleNamespace(id=OWNER),
+        ExchangeRequestUpdateRequest(wanted_category_id=8, wanted_custom_category_label="سباك"),
+    )
+
+    assert edit_env.wanted_category_id == 8
+    assert edit_env.wanted_custom_category_label == "سباك"
+
+
+def test_a_field_that_is_not_sent_is_left_alone(db, edit_env):
+    before_offer = edit_env.offered_service_id
+    svc.update_request(
+        db, 1, SimpleNamespace(id=OWNER),
+        ExchangeRequestUpdateRequest(wanted_category_id=8),
+    )
+
+    assert edit_env.offered_service_id == before_offer
+    assert edit_env.wanted_category_id == 8
+
+
+def test_a_label_alone_changes_nothing(db, edit_env):
+    """It belongs to the category it was chosen under, so it needs one."""
+    svc.update_request(
+        db, 1, SimpleNamespace(id=OWNER),
+        ExchangeRequestUpdateRequest(wanted_custom_category_label="سباك"),
+    )
+
+    assert edit_env.wanted_custom_category_label is None
+    assert edit_env.wanted_category_id == 2
+
+
+def test_non_owner_cannot_edit_a_request(db, edit_env):
+    with pytest.raises(PermissionDeniedError):
+        svc.update_request(
+            db, 1, SimpleNamespace(id=OTHER),
+            ExchangeRequestUpdateRequest(wanted_category_id=8),
+        )
+    assert edit_env.wanted_category_id == 2
+    db.commit.assert_not_called()
+
+
+def test_cannot_offer_a_service_you_do_not_own_when_editing(db, edit_env, monkeypatch):
+    monkeypatch.setattr(
+        svc, "get_service_by_id",
+        lambda db, sid: SimpleNamespace(id=77, provider_id=OTHER, category_id=5),
+    )
+    with pytest.raises(PermissionDeniedError):
+        svc.update_request(
+            db, 1, SimpleNamespace(id=OWNER),
+            ExchangeRequestUpdateRequest(offered_service_id=77),
+        )
+    db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status", [ExchangeRequestStatus.CLOSED, ExchangeRequestStatus.MATCHED]
+)
+def test_only_an_open_request_can_be_edited(db, monkeypatch, status):
+    """A matched request was agreed with someone, a closed one is finished:
+    editing either would rewrite what the other side already saw."""
+    request = req(1, OWNER, offered=1, wanted=2, status=status)
+    monkeypatch.setattr(svc, "get_request_by_id", lambda db, rid: request)
+
+    with pytest.raises(ConflictError):
+        svc.update_request(
+            db, 1, SimpleNamespace(id=OWNER),
+            ExchangeRequestUpdateRequest(wanted_category_id=8),
+        )
+    assert request.wanted_category_id == 2
+    db.commit.assert_not_called()
+
+
+def test_editing_notifies_nobody(db, edit_env, notifications):
+    """Unlike creating: matches are computed on demand, and re-announcing them
+    on every tweak would notify the same people again."""
+    svc.update_request(
+        db, 1, SimpleNamespace(id=OWNER),
+        ExchangeRequestUpdateRequest(wanted_category_id=8),
+    )
+    assert notifications == []
 
 
 # ========================================================= find_matches_for_request

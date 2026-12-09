@@ -266,7 +266,6 @@ void main() {
           providerId: 10,
           publicProfileService: PublicProfileService(apiClient: api),
           catalogService: CatalogService(apiClient: api),
-          portfolioService: PortfolioService(apiClient: api),
         ),
       ));
       await tester.pumpAndSettle();
@@ -309,12 +308,19 @@ void main() {
   });
 
   group('portfolio grids', () {
+    // The grid moved from the provider's profile to the service it belongs
+    // to; the tile sizing it pins did not change with it.
     testWidgets('tiles decode at tile size and keep their rounded corners',
         (tester) async {
-      usePhone(tester);
+      // Roomy, not phone-sized: the gallery now sits on the service-details
+      // screen, whose Arabic Row overflows 390 px under the test font — see
+      // useRoomyScreen above.
+      useRoomyScreen(tester);
       final backend = RoutedBackend({
-        'GET /users/10': Reply(providerJson()..['profile'] = {'full_name': 'Ahmad Ali'}),
-        'GET /services/provider/10': Reply([_service(cover: null)]),
+        'GET /services/100': Reply(_serviceDetail()..['cover_image_url'] = null),
+        'GET /services/100/reviews': const Reply([]),
+        'GET /services/100/reviews/summary':
+            const Reply({'service_id': 100, 'average_rating': 0.0, 'review_count': 0}),
         'GET /services/100/portfolio': Reply([
           {'id': 1, 'service_id': 100, 'image_url': '/uploads/p1.jpg',
             'caption': null, 'display_order': 0},
@@ -322,10 +328,10 @@ void main() {
       });
       final api = apiFor(backend);
       await tester.pumpWidget(MaterialApp(
-        home: ProviderProfileScreen(
-          providerId: 10,
-          publicProfileService: PublicProfileService(apiClient: api),
+        home: ServiceDetailsScreen(
+          serviceId: 100,
           catalogService: CatalogService(apiClient: api),
+          reviewService: ReviewService(apiClient: api),
           portfolioService: PortfolioService(apiClient: api),
         ),
       ));
@@ -335,7 +341,7 @@ void main() {
         (w) => w is Image && w.fit == BoxFit.cover && w.errorBuilder != null,
       );
       expect(tile, findsOneWidget);
-      expect(decodeWidthOf(tester, tile), (390 / 3 * 3).round());   // a 3-column tile
+      expect(decodeWidthOf(tester, tile), (800 / 3 * 2).round());   // a 3-column tile
       // The tile is still clipped and still has its broken-image fallback.
       expect(find.ancestor(of: tile, matching: find.byType(ClipRRect)), findsOneWidget);
     });

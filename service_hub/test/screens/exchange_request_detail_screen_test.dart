@@ -71,6 +71,21 @@ Future<void> _open(
                   bookingBuilder: (sid, title, pid) =>
                       Scaffold(body: Text('BOOKING $sid $title $pid')),
                   profileBuilder: (id) => Scaffold(body: Text('PROFILE $id')),
+                  // Stands in for the edit form: shows which request it was
+                  // handed, and pops `true` the way a real save does.
+                  editBuilder: (r) => Scaffold(
+                    // The real form has one, and leaving without saving is
+                    // part of what these tests check.
+                    appBar: AppBar(title: const Text('EDIT FORM')),
+                    body: Builder(
+                      builder: (editContext) => Center(
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.pop(editContext, true),
+                          child: Text('EDIT ${r.id}'),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -360,24 +375,81 @@ void main() {
       expect(find.text('PROFILE 20'), findsOneWidget);
     });
 
-    group('withdrawing the request', () {
-      testWidgets('the close button is only shown for an open request', (tester) async {
+    group('editing the request', () {
+      testWidgets('the edit button sits beside delete, for an open request',
+          (tester) async {
         await _open(tester, _backend());
-        expect(find.byTooltip('سحب الطلب'), findsOneWidget);
+        expect(find.byTooltip('تعديل الطلب'), findsOneWidget);
+        expect(find.byTooltip('حذف الطلب'), findsOneWidget);
+      });
+
+      testWidgets('both are hidden once the request is not open',
+          (tester) async {
+        await _open(tester, _backend(),
+            request: exchangeRequestNoAvatar(status: 'closed'));
+        expect(find.byTooltip('تعديل الطلب'), findsNothing);
+        expect(find.byTooltip('حذف الطلب'), findsNothing);
+      });
+
+      testWidgets('opens the form for this request', (tester) async {
+        await _open(tester, _backend());
+
+        await tester.tap(find.byTooltip('تعديل الطلب'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('EDIT 7'), findsOneWidget);
+      });
+
+      testWidgets('reloads after a save, so the screen is not left stale',
+          (tester) async {
+        final backend = _backend();
+        await _open(tester, backend);
+        final before = backend.callsTo('GET /exchange-requests/7/matches');
+
+        await tester.tap(find.byTooltip('تعديل الطلب'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('EDIT 7'));          // the stub saves
+        await tester.pumpAndSettle();
+
+        expect(
+          backend.callsTo('GET /exchange-requests/7/matches'),
+          greaterThan(before),
+        );
+      });
+
+      testWidgets('leaving the form without saving reloads nothing',
+          (tester) async {
+        final backend = _backend();
+        await _open(tester, backend);
+        final before = backend.callsTo('GET /exchange-requests/7/matches');
+
+        await tester.tap(find.byTooltip('تعديل الطلب'));
+        await tester.pumpAndSettle();
+        await tester.pageBack();                        // no save
+        await tester.pumpAndSettle();
+
+        expect(backend.callsTo('GET /exchange-requests/7/matches'), before);
+      });
+    });
+
+    group('deleting the request', () {
+      testWidgets('the delete button is only shown for an open request', (tester) async {
+        await _open(tester, _backend());
+        expect(find.byTooltip('حذف الطلب'), findsOneWidget);
       });
 
       testWidgets('hidden once the request is not open', (tester) async {
         await _open(tester, _backend(), request: exchangeRequestNoAvatar(status: 'closed'));
-        expect(find.byTooltip('سحب الطلب'), findsNothing);
+        expect(find.byTooltip('حذف الطلب'), findsNothing);
       });
 
       testWidgets('asks for confirmation; "back" keeps it', (tester) async {
         final backend = _backend();
         await _open(tester, backend);
 
-        await tester.tap(find.byTooltip('سحب الطلب'));
+        await tester.tap(find.byTooltip('حذف الطلب'));
         await tester.pumpAndSettle();
-        expect(find.text('سحب طلب التبادل؟'), findsOneWidget);
+        expect(find.text('حذف طلب التبادل؟'), findsOneWidget);
 
         await tester.tap(find.widgetWithText(TextButton, 'رجوع'));
         await tester.pumpAndSettle();
@@ -390,9 +462,9 @@ void main() {
         final backend = _backend(extra: {'DELETE /exchange-requests/7': const Reply(null, status: 204)});
         await _open(tester, backend);
 
-        await tester.tap(find.byTooltip('سحب الطلب'));
+        await tester.tap(find.byTooltip('حذف الطلب'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(TextButton, 'سحب الطلب'));
+        await tester.tap(find.widgetWithText(TextButton, 'حذف الطلب'));
         await tester.pumpAndSettle();
 
         expect(backend.callsTo('DELETE /exchange-requests/7'), 1);
@@ -405,7 +477,7 @@ void main() {
     testWidgets('no close button and no owner sections', (tester) async {
       await _open(tester, _backend(me: _stranger));
 
-      expect(find.byTooltip('سحب الطلب'), findsNothing);
+      expect(find.byTooltip('حذف الطلب'), findsNothing);
       expect(find.text('التطابقات المباشرة'), findsNothing);
     });
 

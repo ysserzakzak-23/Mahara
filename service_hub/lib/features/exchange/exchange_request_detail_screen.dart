@@ -4,6 +4,7 @@ import '../../core/api/api_exception.dart';
 import '../../core/config/api_config.dart';
 import '../../core/storage/token_store.dart';
 import '../booking/create_booking_screen.dart';
+import 'create_exchange_request_screen.dart';
 import '../service/data/catalog_service.dart';
 import '../service/data/service_models.dart';
 import 'data/exchange_models.dart';
@@ -30,6 +31,9 @@ class ExchangeRequestDetailScreen extends StatefulWidget {
   bookingBuilder;
   final Widget Function(int providerId)? profileBuilder;
 
+  /// Builds the edit screen for this request.
+  final Widget Function(ExchangeRequestModel request)? editBuilder;
+
   const ExchangeRequestDetailScreen({
     super.key,
     required this.request,
@@ -38,6 +42,7 @@ class ExchangeRequestDetailScreen extends StatefulWidget {
     this.catalogService,
     this.bookingBuilder,
     this.profileBuilder,
+    this.editBuilder,
   });
 
   @override
@@ -123,12 +128,28 @@ class _ExchangeRequestDetailScreenState
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Opens the edit form, then reloads if anything was saved — the summary
+  /// card on this screen is built from the request as it was when opened.
+  Future<void> _editRequest() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            widget.editBuilder?.call(_request) ??
+            CreateExchangeRequestScreen(editing: _request),
+      ),
+    );
+    if (saved == true && mounted) await _load();
+  }
+
   Future<void> _closeRequest() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('سحب طلب التبادل؟'),
-        content: const Text('لن يظهر بعد ذلك للمستخدمين الآخرين.'),
+        title: const Text('حذف طلب التبادل؟'),
+        content: const Text(
+          'سيختفي من طلباتك ومن تصفّح الآخرين، ولا يمكن التراجع.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -136,7 +157,7 @@ class _ExchangeRequestDetailScreenState
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('سحب الطلب',style: TextStyle(
+            child: const Text('حذف الطلب',style: TextStyle(
               color: Colors.red,
             ),),
           ),
@@ -226,12 +247,18 @@ class _ExchangeRequestDetailScreenState
         title: const Text("تفاصيل طلب التبادل"),
         backgroundColor: const Color.fromARGB(0, 77, 75, 75),
         actions: [
-          if (_isMine && r.isOpen)
+          if (_isMine && r.isOpen) ...[
             IconButton(
-              tooltip: 'سحب الطلب',
-              icon: const Icon(Icons.close),
+              tooltip: 'تعديل الطلب',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _editRequest,
+            ),
+            IconButton(
+              tooltip: 'حذف الطلب',
+              icon: const Icon(Icons.delete_outline),
               onPressed: _closeRequest,
             ),
+          ],
         ],
       ),
       body: RefreshIndicator(

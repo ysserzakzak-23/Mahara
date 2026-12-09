@@ -8,7 +8,9 @@ import '../../core/utils/status_labels.dart';
 import '../profile/provider_profile_screen.dart';
 import '../reviews/data/review_models.dart';
 import '../reviews/data/review_service.dart';
+import '../../shared/widgets/full_screen_image_viewer.dart';
 import 'data/catalog_service.dart';
+import 'data/portfolio_service.dart';
 import 'data/service_models.dart';
 import '../../core/utils/error_text.dart';
 import '../../core/utils/image_sizing.dart';
@@ -19,16 +21,24 @@ class ServiceDetailsScreen extends StatefulWidget {
   /// Optional overrides, mainly so widget tests can inject a fake backend.
   final CatalogService? catalogService;
   final ReviewService? reviewService;
+  final PortfolioService? portfolioService;
   final Widget Function(ServiceDetail service)? bookingBuilder;
   final Widget Function(int providerId)? providerBuilder;
+
+  /// Opened from the admin console to inspect a listing, not to use it:
+  /// the two customer actions — «احجز موعداً» and «أضف تقييماً» — are left
+  /// out. Everything else, the reviews included, is still shown.
+  final bool forModeration;
 
   const ServiceDetailsScreen({
     super.key,
     required this.serviceId,
     this.catalogService,
     this.reviewService,
+    this.portfolioService,
     this.bookingBuilder,
     this.providerBuilder,
+    this.forModeration = false,
   });
 
   @override
@@ -39,10 +49,13 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
   late final CatalogService _catalog =
       widget.catalogService ?? CatalogService();
   late final ReviewService _reviews = widget.reviewService ?? ReviewService();
+  late final PortfolioService _portfolio =
+      widget.portfolioService ?? PortfolioService();
 
   late Future<ServiceDetail> _serviceFuture;
   late Future<RatingSummary> _summaryFuture;
   late Future<List<Review>> _reviewsFuture;
+  late Future<List<PortfolioItem>> _portfolioFuture;
 
   @override
   void initState() {
@@ -50,10 +63,12 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
     _serviceFuture = _catalog.service(widget.serviceId);
     _summaryFuture = _reviews.summary(widget.serviceId);
     _reviewsFuture = _reviews.listReviews(widget.serviceId);
+    _portfolioFuture = _portfolio.list(widget.serviceId);
     // These are only listened to once the service has loaded; if one fails
     // first, don't report it as unhandled (the FutureBuilders show the error).
     _summaryFuture.ignore();
     _reviewsFuture.ignore();
+    _portfolioFuture.ignore();
   }
 
   void _reloadReviews() {
@@ -65,6 +80,78 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
 
   void _showMessage(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// This service's own gallery of previous work (GET
+  /// /services/{id}/portfolio — the photos have always belonged to one
+  /// service, they were just shown on the provider's profile, pooled across
+  /// all of their services).
+  ///
+  /// Sits at the foot of the page, under the reviews.
+  ///
+  /// The whole section disappears when the service has no photos, heading
+  /// included: an empty «أعمال سابقة» on a listing that never had any is
+  /// noise. A failed load is silent for the same reason — the gallery is
+  /// extra, and an error box would be the last thing a visitor reads.
+  Widget _portfolioSection() {
+    return FutureBuilder<List<PortfolioItem>>(
+      future: _portfolioFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.only(top: 30),
+            child: LinearProgressIndicator(),
+          );
+        }
+        final items = snapshot.data ?? [];
+        if (items.isEmpty) return const SizedBox.shrink();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 30),
+            const Text(
+              "أعمال سابقة",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+              ),
+              itemCount: items.length,
+              itemBuilder: (_, i) => GestureDetector(
+                onTap: () => Navigator.of(context).push(
+                  FullScreenImageViewer.route(
+                    imageUrl: ApiConfig.resolveUrl(items[i].imageUrl),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(
+                    ApiConfig.resolveUrl(items[i].imageUrl),
+                    fit: BoxFit.cover,
+                    // A tile of the 3-column grid.
+                    cacheWidth: decodePixels(
+                      context,
+                      MediaQuery.sizeOf(context).width / 3,
+                    ),
+                    errorBuilder: (_, _, _) => Container(
+                      color: Colors.grey.shade300,
+                      child: const Icon(Icons.broken_image),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// Only the customer whose appointment for this service has been marked
@@ -262,28 +349,30 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
                     : "${formatPrice(service.price)} (${priceUnitLabel(service.priceUnit)})",
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 35),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      widget.bookingBuilder?.call(service) ??
-                      CreateBookingScreen(
-                        serviceId: service.id,
-                        serviceTitle: service.title,
-                        providerId: service.provider.id,
-                        isRemote: service.isRemote,
-                      ),
-                ),
-              );
-            },
-            child: const Text(
-              "احجز موعداً",
-              style: TextStyle(color: Colors.white),
+          if (!widget.forModeration) ...[
+            const SizedBox(height: 35),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        widget.bookingBuilder?.call(service) ??
+                        CreateBookingScreen(
+                          serviceId: service.id,
+                          serviceTitle: service.title,
+                          providerId: service.provider.id,
+                          isRemote: service.isRemote,
+                        ),
+                  ),
+                );
+              },
+              child: const Text(
+                "احجز موعداً",
+                style: TextStyle(color: Colors.white),
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 30),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -292,11 +381,12 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
                 "التقييمات",
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
-              TextButton.icon(
-                onPressed: _openReviewDialog,
-                icon: const Icon(Icons.rate_review_outlined),
-                label: const Text("أضف تقييماً"),
-              ),
+              if (!widget.forModeration)
+                TextButton.icon(
+                  onPressed: _openReviewDialog,
+                  icon: const Icon(Icons.rate_review_outlined),
+                  label: const Text("أضف تقييماً"),
+                ),
             ],
           ),
           FutureBuilder<RatingSummary>(
@@ -367,6 +457,7 @@ class _ServiceDetailsScreenState extends State<ServiceDetailsScreen> {
               );
             },
           ),
+          _portfolioSection(),
         ],
       ),
     );

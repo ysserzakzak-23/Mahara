@@ -7,7 +7,7 @@ import '../../shared/widgets/full_screen_image_viewer.dart';
 import '../admin/admin_dashboard_screen.dart';
 import '../auth/data/auth_models.dart';
 import '../auth/data/auth_service.dart';
-import '../auth/login_screen.dart';
+import '../auth/logout_flow.dart';
 import 'profile_header_actions.dart';
 import '../availability/provider_availability_screen.dart';
 import '../service/data/catalog_service.dart';
@@ -126,48 +126,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  /// «تسجيل الخروج» from the settings menu: nothing is cleared until the
-  /// user confirms. Then the stored tokens are removed (AuthService.logout,
-  /// the app's one logout path) and the whole stack is replaced by Login.
-  Future<void> _confirmLogout() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          "تسجيل الخروج",
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: const Text("هل أنت متأكد أنك تريد تسجيل الخروج؟"),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text("إلغاء"),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              "تسجيل الخروج",
-              style: TextStyle(
-                color: logoutColor(dialogContext),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    await _authService.logout();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: widget.loginBuilder ?? ((_) => const LoginScreen()),
-      ),
-      (route) => false,
-    );
-  }
+  /// «تسجيل الخروج» from the app bar icon — the shared flow (see
+  /// features/auth/logout_flow.dart): it asks first, and only then clears
+  /// the session and replaces the stack with Login.
+  Future<void> _confirmLogout() => confirmAndLogout(
+    context,
+    authService: _authService,
+    loginBuilder: widget.loginBuilder,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -176,9 +142,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: const Text("حسابي"),
         titleSpacing: -2,
         backgroundColor: const Color.fromARGB(0, 77, 75, 75),
-        // In RTL the actions sit on the left: the ⚙️ (its menu holds
-        // «تسجيل الخروج») is in the top-left corner, with the day/night
-        // switch right next to it.
+        // In RTL the actions sit on the left: the (mirrored) logout icon is
+        // in the top-left corner, with the day/night switch right next to it.
         actions: [
           ProfileHeaderActions(onLogout: _confirmLogout),
           const SizedBox(width: 6),

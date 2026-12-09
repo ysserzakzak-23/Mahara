@@ -25,7 +25,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.algorithms.direct_match import RequestEdge, is_direct_match
-from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from app.core.pagination import fetch_page, slice_page
 from app.models.exchange import (
     ExchangeProposal,
@@ -38,7 +43,11 @@ from app.models.review import Review
 from app.models.service import Service, ServiceStatus
 from app.models.user import User
 from app.schemas.pagination import PageParams
-from app.schemas.exchange import ExchangeProposalCreateRequest, ExchangeRequestCreateRequest
+from app.schemas.exchange import (
+    ExchangeProposalCreateRequest,
+    ExchangeRequestCreateRequest,
+    ExchangeRequestUpdateRequest,
+)
 from app.services import notification_service
 from app.services.category_service import get_category_by_id
 from app.services.service_service import _resolve_custom_category_label, get_service_by_id
@@ -188,9 +197,17 @@ def list_open_requests(db: Session, exclude_user_id: int | None = None) -> list[
     return requests
 
 
-def _my_requests_query(user: User):
+def _my_requests_query(user: User, include_closed: bool = True):
     """
-    The user's own exchange requests, whatever their status, newest first.
+    The user's own exchange requests, newest first.
+
+    Every status by default, which is what «طلباتي» has always shown and
+    what the ordering tests pin. `include_closed=False` leaves out the ones
+    the owner withdrew — the app asks for that so a withdrawn request
+    disappears from their list, while MATCHED ones (an agreed exchange) stay.
+    The filter belongs here rather than in the client because the page is cut
+    in SQL: dropping rows after the cut would leave short pages and make the
+    list look finished while more rows remain.
 
     Explicitly ordered: until now this query had no ORDER BY, so the rows
     arrived in whatever order the database found convenient and «طلباتي»
@@ -208,26 +225,80 @@ def _my_requests_query(user: User):
         .where(ExchangeRequest.user_id == user.id)
         .order_by(ExchangeRequest.created_at.desc(), ExchangeRequest.id.desc())
     )
+    if not include_closed:
+        stmt = stmt.where(ExchangeRequest.status != ExchangeRequestStatus.CLOSED)
     return stmt
 
 
 def list_my_requests_page(
-    db: Session, user: User, params: PageParams | None = None
+    db: Session,
+    user: User,
+    params: PageParams | None = None,
+    include_closed: bool = True,
 ) -> tuple[list[ExchangeRequest], bool]:
     """
     One page of the user's own requests, cut in SQL: (requests, has_next).
 
-    The ownership filter, every status and the Group 3.3 ordering are all
-    in the statement, so the page is cut after them. Without pagination,
-    every request and False.
+    The ownership filter, the status filter and the Group 3.3 ordering are
+    all in the statement, so the page is cut after them. Without pagination,
+    every request and False. See [_my_requests_query] for `include_closed`.
     """
-    return fetch_page(db, _my_requests_query(user), params or PageParams())
+    return fetch_page(
+        db, _my_requests_query(user, include_closed), params or PageParams()
+    )
 
 
 def list_my_requests(db: Session, user: User) -> list[ExchangeRequest]:
     """The user's own requests. See [list_my_requests_page]."""
     requests, _has_next = list_my_requests_page(db, user)
     return requests
+
+
+def update_request(
+    db: Session, request_id: int, user: User, payload: ExchangeRequestUpdateRequest
+) -> ExchangeRequest:
+    """
+    Edits the owner's own request, while it is still OPEN.
+
+    Only OPEN: a MATCHED request has already been agreed with someone, and a
+    CLOSED one is finished — changing what either of them says it offers or
+    wants would rewrite history for the other side.
+
+    Pending proposals are deliberately left in place. Someone may have
+    offered against what this request used to want, so the owner decides what
+    to do with each one; silently dropping them would take that choice away
+    and tell the proposer nothing.
+
+    Unlike create_request this sends no match notifications. The matches are
+    computed on demand by GET /{id}/matches, and announcing them on every
+    edit would notify the same people again for each tweak.
+    """
+    request = get_request_by_id(db, request_id)
+    if request.user_id != user.id:
+        raise PermissionDeniedError("ليس لديك صلاحية لتعديل هذا الطلب")
+    if request.status != ExchangeRequestStatus.OPEN:
+        raise ConflictError("يمكن تعديل الطلب المفتوح فقط")
+
+    if payload.offered_service_id is not None:
+        service = get_service_by_id(db, payload.offered_service_id)
+        if service.provider_id != user.id:
+            raise PermissionDeniedError("يمكنك عرض خدمة تملكها فقط")
+        request.offered_service_id = service.id
+        # The offered category follows the service: it is a copy of the
+        # service's own category, not something chosen separately.
+        request.offered_category_id = service.category_id
+
+    if payload.wanted_category_id is not None:
+        wanted_category = get_category_by_id(db, payload.wanted_category_id)
+        request.wanted_category_id = wanted_category.id
+        request.wanted_custom_category_label = _resolve_custom_category_label(
+            wanted_category, payload.wanted_custom_category_label
+        )
+
+    db.commit()
+    # Re-read through the eager-loading query: the caller serialises the
+    # service, its category and both profiles.
+    return get_request_by_id(db, request.id)
 
 
 def close_request(db: Session, request_id: int, user: User) -> None:

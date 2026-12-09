@@ -53,6 +53,10 @@ class AppUser {
     this.profile,
   });
 
+  /// Admins get the console instead of the marketplace — the one place
+  /// that decides which app an account opens.
+  bool get isAdmin => role == 'admin';
+
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
         id: json['id'] as int,
         email: json['email'] as String,

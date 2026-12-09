@@ -221,7 +221,13 @@ class _RequestListState extends State<_RequestList> {
   Future<PagedResult<ExchangeRequestModel>> _fetch(String query, int page) async {
     switch (widget.mode) {
       case _RequestListMode.mine:
-        return _exchange.listMyRequests(page: page, pageSize: _pageSize);
+        // Deleted requests are left out: deleting one should take it off
+        // this list. Matched ones stay — that exchange was agreed.
+        return _exchange.listMyRequests(
+          page: page,
+          pageSize: _pageSize,
+          includeClosed: false,
+        );
       case _RequestListMode.interests:
         // The backend already leaves out my own requests and sorts by the
         // offered service's rating (or by relevance when searching).

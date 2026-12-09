@@ -105,7 +105,10 @@ Reply _page(
 // The exact URLs each tab builds.
 String browseKey(int page) =>
     'GET /exchange-requests?exclude_user_id=$_myId&page=$page&page_size=20';
-String mineKey(int page) => 'GET /exchange-requests/me?page=$page&page_size=20';
+/// «طلباتي» always asks for the deleted ones to be left out, so the flag is
+/// part of the route it calls: a page that forgot it would not match here.
+String mineKey(int page) =>
+    'GET /exchange-requests/me?page=$page&page_size=20&include_closed=false';
 String interestsKey(int page) =>
     'GET /exchange-requests/interests?page=$page&page_size=20';
 String proposalsKey(int page, {required bool sent}) =>
@@ -198,12 +201,19 @@ class _StubExchangeService extends ExchangeService {
   }) =>
       _record('search:$query', page);
 
+  /// What «طلباتي» asked for on each call. Deleting a request should take it
+  /// off that list, and the ask has to repeat on every page, not only page 1.
+  final List<bool> myRequestsIncludeClosed = [];
+
   @override
   Future<PagedResult<ExchangeRequestModel>> listMyRequests({
     int? page,
     int? pageSize,
-  }) =>
-      _record('mine', page);
+    bool includeClosed = true,
+  }) {
+    myRequestsIncludeClosed.add(includeClosed);
+    return _record('mine', page);
+  }
 
   @override
   Future<PagedResult<ExchangeRequestModel>> listInterests({
@@ -289,7 +299,13 @@ void main() {
 
       final request = backend.requests
           .firstWhere((r) => r.url.path.endsWith('/exchange-requests/me'));
-      expect(request.url.queryParameters, {'page': '1', 'page_size': '20'});
+      // include_closed=false is «طلباتي» asking for the deleted ones to stay
+      // out; without it a deleted request would come back on this list.
+      expect(request.url.queryParameters, {
+        'page': '1',
+        'page_size': '20',
+        'include_closed': 'false',
+      });
       expect(request.headers['Authorization'], isNotNull);
       expect(find.text('Request 2'), findsOneWidget);
     });

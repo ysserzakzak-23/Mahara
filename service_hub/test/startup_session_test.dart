@@ -32,7 +32,12 @@ const _me = {
 
 /// A backend that accepts only [validAccessToken] and can refresh once.
 class _Backend {
-  _Backend({this.refreshStatus = 200, this.meStatus, this.gate}) {
+  _Backend({
+    this.refreshStatus = 200,
+    this.meStatus,
+    this.gate,
+    this.role = 'user',
+  }) {
     client = MockClient((request) async {
       requests.add('${request.method} ${request.url.path.replaceFirst('/api/v1', '')}');
       if (gate != null) await gate!.future;
@@ -66,7 +71,11 @@ class _Backend {
               jsonEncode({'detail': 'رمز الدخول غير صالح أو منتهي الصلاحية'}), 401,
               headers: jsonHeaders);
         }
-        return http.Response(jsonEncode(_me), 200, headers: jsonHeaders);
+        return http.Response(
+          jsonEncode({..._me, 'role': role}),
+          200,
+          headers: jsonHeaders,
+        );
       }
       return http.Response(jsonEncode({'ok': true}), 200, headers: jsonHeaders);
     });
@@ -78,6 +87,9 @@ class _Backend {
   final int refreshStatus;
   final int? meStatus;
   final Completer<void>? gate;
+
+  /// The role GET /users/me reports — "admin" opens the console instead.
+  final String role;
 
   late final http.Client client;
   final List<String> requests = [];
@@ -91,6 +103,7 @@ Widget _app(_Backend backend) => MyApp(
       apiClient: ApiClient(httpClient: backend.client, tokenStore: TokenStore()),
       pushSetup: () async {},            // Firebase is not initialised in tests
       homeBuilder: (_) => const Scaffold(body: Text('HOME')),
+      adminBuilder: (_) => const Scaffold(body: Text('ADMIN CONSOLE')),
     );
 
 Future<Map<String, String?>> storedTokens() async {
@@ -114,6 +127,21 @@ void main() {
       expect(find.byType(LoginScreen), findsNothing);
       expect(backend.refreshCalls, 0);
       expect(backend.callsTo('GET /users/me'), 1);
+    });
+
+    testWidgets('an admin account opens the console, never the marketplace',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'access_token': 'fresh-access',
+        'refresh_token': 'good-refresh',
+      });
+
+      await tester.pumpWidget(_app(_Backend(role: 'admin')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ADMIN CONSOLE'), findsOneWidget);
+      expect(find.text('HOME'), findsNothing);
+      expect(find.byType(LoginScreen), findsNothing);
     });
 
     testWidgets('an EXPIRED access token with a good refresh token still opens Home',

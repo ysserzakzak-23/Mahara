@@ -5,6 +5,7 @@ import 'package:service_hub/features/auth/register_screen.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/push/push_notification_service.dart';
 import '../../shared/widgets/custom_textfield.dart';
+import '../admin/admin_dashboard_screen.dart';
 import '../home/home_screen.dart';
 import 'data/auth_service.dart';
 import 'forgot_password_screen.dart';
@@ -14,6 +15,7 @@ class LoginScreen extends StatefulWidget {
     super.key,
     this.authService,
     this.homeBuilder,
+    this.adminBuilder,
     this.pushSetup,
   });
 
@@ -21,6 +23,9 @@ class LoginScreen extends StatefulWidget {
   /// In the real app all are null and the defaults below are used.
   final AuthService? authService;
   final WidgetBuilder? homeBuilder;
+
+  /// Where an admin account lands instead of [homeBuilder] — the console.
+  final WidgetBuilder? adminBuilder;
 
   /// Registers this device for push notifications after a successful login.
   /// Defaults to the real Firebase-backed [PushNotificationService]; widget
@@ -57,6 +62,11 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _loading = true);
     try {
       await _authService.login(email: email, password: password);
+      // Which app this account gets: an admin goes straight to the console
+      // and never sees the marketplace. The role lives on the server (the
+      // token carries only the user id), so it is read right after the
+      // login; if that read fails the normal home opens, as it always did.
+      final isAdmin = await _isAdmin();
       if (!mounted) return;
       // Fire-and-forget: registering the push token shouldn't block or
       // fail the login itself (e.g. if Firebase didn't initialize).
@@ -65,12 +75,26 @@ class _LoginScreenState extends State<LoginScreen> {
       );
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: widget.homeBuilder ?? ((_) => HomeScreen())),
+        MaterialPageRoute(
+          builder: isAdmin
+              ? (widget.adminBuilder ?? ((_) => const AdminDashboardScreen()))
+              : (widget.homeBuilder ?? ((_) => HomeScreen())),
+        ),
       );
     } on ApiException catch (e) {
       _showMessage(e.message);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// False when the account's role can't be read (server down right after
+  /// a successful login): the normal home is the safe landing place.
+  Future<bool> _isAdmin() async {
+    try {
+      return (await _authService.currentUser()).isAdmin;
+    } catch (_) {
+      return false;
     }
   }
 

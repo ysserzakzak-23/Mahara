@@ -2,21 +2,52 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/api/paged_result.dart';
+import '../../core/theme/admin_theme.dart';
 import '../../core/utils/price_format.dart';
+import '../auth/data/auth_service.dart';
+import '../auth/logout_flow.dart';
+import '../profile/provider_profile_screen.dart';
+import '../service/data/catalog_service.dart';
+import '../service/service_details_screen.dart';
+import 'admin_categories_tab.dart';
+import 'admin_search_field.dart';
+import 'admin_stats_tab.dart';
 import 'data/admin_models.dart';
 import 'data/admin_service.dart';
 import '../../core/utils/status_labels.dart';
 import '../../core/utils/error_text.dart';
 
-/// Admin-only screen (item: "صفحة الادمن"). Only reachable from the profile
-/// screen when the logged-in user's role is "admin" — the backend enforces
-/// this independently via `require_admin`, so even a modified client can't
-/// actually call these endpoints without an admin account.
+/// The admin's whole app (item: "صفحة الادمن"). An account whose role is
+/// "admin" opens straight onto this console instead of the marketplace —
+/// no home, no profile, no services of its own — so the only things in its
+/// app bar are the tabs and «تسجيل الخروج».
+///
+/// The backend enforces admin access independently via `require_admin`, so
+/// even a modified client can't call these endpoints without an admin
+/// account.
+///
+/// It wears its own black/grey/red theme ([adminTheme]) rather than the
+/// app's light/dark one: the back office should never be mistaken for a
+/// normal user's screen.
 class AdminDashboardScreen extends StatefulWidget {
-  const AdminDashboardScreen({super.key, this.adminService});
+  const AdminDashboardScreen({
+    super.key,
+    this.adminService,
+    this.catalogService,
+    this.authService,
+    this.loginBuilder,
+    this.userProfileBuilder,
+    this.serviceDetailsBuilder,
+  });
 
-  /// Optional override, mainly so widget tests can inject a fake backend.
+  /// Optional overrides, mainly so widget tests can inject a fake backend
+  /// and stand-in destination screens. In the real app all are null.
   final AdminService? adminService;
+  final CatalogService? catalogService;
+  final AuthService? authService;
+  final WidgetBuilder? loginBuilder;
+  final Widget Function(int userId)? userProfileBuilder;
+  final Widget Function(int serviceId)? serviceDetailsBuilder;
 
   @override
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
@@ -25,12 +56,13 @@ class AdminDashboardScreen extends StatefulWidget {
 class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     with SingleTickerProviderStateMixin {
   late final AdminService _admin = widget.adminService ?? AdminService();
+  late final AuthService _authService = widget.authService ?? AuthService();
   late final TabController _tabController;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -39,100 +71,85 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text("لوحة الإدارة"),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: "الإحصائيات"),
-            Tab(text: "المستخدمون"),
-            Tab(text: "الخدمات"),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _StatsTab(admin: _admin),
-          _UsersTab(admin: _admin),
-          _ServicesTab(admin: _admin),
-        ],
+  /// The same flow as «حسابي»: it asks first, then clears the session and
+  /// replaces everything with the login screen.
+  Future<void> _confirmLogout() => confirmAndLogout(
+    context,
+    authService: _authService,
+    loginBuilder: widget.loginBuilder,
+  );
+
+  /// Screens opened from the console keep its look: a pushed route gets the
+  /// app's own theme, which would drop the admin back into the light
+  /// marketplace colours mid-task.
+  void _openFromConsole(Widget Function() screen) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Theme(data: adminTheme, child: screen()),
       ),
     );
   }
-}
 
-class _StatsTab extends StatefulWidget {
-  final AdminService admin;
-  const _StatsTab({required this.admin});
+  void _openUser(int userId) => _openFromConsole(
+    () =>
+        widget.userProfileBuilder?.call(userId) ??
+        ProviderProfileScreen(providerId: userId, title: 'ملف المستخدم'),
+  );
 
-  @override
-  State<_StatsTab> createState() => _StatsTabState();
-}
-
-class _StatsTabState extends State<_StatsTab> {
-  late Future<PlatformStats> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = widget.admin.stats();
-  }
+  void _openService(int serviceId) => _openFromConsole(
+    () =>
+        widget.serviceDetailsBuilder?.call(serviceId) ??
+        // An admin inspects a listing; booking it or reviewing it are a
+        // customer's actions and are left out.
+        ServiceDetailsScreen(serviceId: serviceId, forModeration: true),
+  );
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<PlatformStats>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return Center(child: Text(errorText(snapshot.error)));
-        }
-        final s = snapshot.data!;
-        final tiles = <(String, String)>[
-          ('إجمالي المستخدمين', '${s.totalUsers}'),
-          ('مزوّدو الخدمة', '${s.totalProviders}'),
-          ('الخدمات النشطة', '${s.activeServices}'),
-          ('المواعيد', '${s.totalAppointments}'),
-          ('المواعيد المكتملة', '${s.completedAppointments}'),
-          ('التقييمات', '${s.totalReviews}'),
-          ('متوسط التقييم', s.averagePlatformRating.toStringAsFixed(2)),
-        ];
-        return GridView.count(
-          padding: const EdgeInsets.all(20),
-          crossAxisCount: 2,
-          childAspectRatio: 1.5,
-          mainAxisSpacing: 15,
-          crossAxisSpacing: 15,
-          children: [
-            for (final t in tiles)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        t.$2,
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(t.$1, textAlign: TextAlign.center),
-                    ],
+    return Theme(
+      data: adminTheme,
+      child: Builder(
+        builder: (context) => Scaffold(
+          appBar: AppBar(
+            title: const Text("لوحة الإدارة"),
+            actions: [
+              IconButton(
+                key: const Key('admin-logout'),
+                tooltip: 'تسجيل الخروج',
+                // Mirrored like the one on «حسابي»: the arrow points out.
+                icon: Transform.flip(
+                  flipX: true,
+                  child: const Icon(
+                    Icons.logout_rounded,
+                    color: AdminColors.redSoft,
                   ),
                 ),
+                onPressed: _confirmLogout,
               ),
-          ],
-        );
-      },
+              const SizedBox(width: 4),
+            ],
+            bottom: TabBar(
+              controller: _tabController,
+              tabs: const [
+                Tab(text: "الإحصائيات"),
+                Tab(text: "المستخدمون"),
+                Tab(text: "الخدمات"),
+                Tab(text: "التصنيفات"),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            controller: _tabController,
+            children: [
+              AdminStatsTab(admin: _admin),
+              _UsersTab(admin: _admin, onOpenUser: _openUser),
+              _ServicesTab(admin: _admin, onOpenService: _openService),
+              AdminCategoriesTab(catalogService: widget.catalogService),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -175,12 +192,37 @@ abstract class _PagedTabState<W extends StatefulWidget, T> extends State<W> {
 
   Widget buildRow(BuildContext context, T item);
 
+  /// What the search box matches a row against.
+  String searchTextOf(T item);
+
+  /// The search box's placeholder.
+  String get searchHint;
+
   // ----------------------------------------------------------------------
+
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  /// The rows the search leaves. The backend has no search parameter, so
+  /// this filters what has been loaded — and because the footer below
+  /// keeps asking for the next page while it is on screen, a search that
+  /// matches little simply pulls the remaining pages in and searches them
+  /// too.
+  List<T> get _visibleItems {
+    if (_query.trim().isEmpty) return items;
+    return items.where((i) => matchesSearch(searchTextOf(i), _query)).toList();
+  }
 
   @override
   void initState() {
     super.initState();
     reload();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   /// Loads page 1 from scratch, dropping whatever is on screen. Used for the
@@ -268,7 +310,21 @@ abstract class _PagedTabState<W extends StatefulWidget, T> extends State<W> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(onRefresh: reload, child: _buildBody(context));
+    return Column(
+      children: [
+        AdminSearchField(
+          controller: _searchController,
+          hint: searchHint,
+          onChanged: (value) => setState(() => _query = value),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: reload,
+            child: _buildBody(context),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildBody(BuildContext context) {
@@ -294,14 +350,34 @@ abstract class _PagedTabState<W extends StatefulWidget, T> extends State<W> {
       );
     }
 
+    final visible = _visibleItems;
     final hasFooter = _hasNext || _nextPageError != null;
+
+    // Everything is loaded and nothing matched: say so instead of an
+    // empty screen. While pages are still coming the footer keeps
+    // loading, so this only appears once there is nothing left to search.
+    if (visible.isEmpty && !hasFooter) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(40),
+            child: Text(
+              _query.trim().isEmpty ? 'لا توجد نتائج.' : 'لا توجد نتائج للبحث.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      );
+    }
+
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(12),
-      itemCount: items.length + (hasFooter ? 1 : 0),
+      itemCount: visible.length + (hasFooter ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, i) =>
-          i == items.length ? _buildFooter() : buildRow(context, items[i]),
+          i == visible.length ? _buildFooter() : buildRow(context, visible[i]),
     );
   }
 
@@ -337,7 +413,8 @@ abstract class _PagedTabState<W extends StatefulWidget, T> extends State<W> {
 
 class _UsersTab extends StatefulWidget {
   final AdminService admin;
-  const _UsersTab({required this.admin});
+  final void Function(int userId) onOpenUser;
+  const _UsersTab({required this.admin, required this.onOpenUser});
 
   @override
   State<_UsersTab> createState() => _UsersTabState();
@@ -352,31 +429,26 @@ class _UsersTabState extends _PagedTabState<_UsersTab, AdminUser> {
   int idOf(AdminUser user) => user.id;
 
   @override
+  String get searchHint => 'ابحث بالاسم أو البريد...';
+
+  @override
+  String searchTextOf(AdminUser u) => '${u.fullName ?? ''} ${u.email}';
+
+  @override
   Widget buildRow(BuildContext context, AdminUser u) {
+    // No "make this account an admin" here: who is an admin is decided on
+    // the server, not handed out from a screen inside the app.
     return Card(
       child: ListTile(
+        key: Key('admin-user-${u.id}'),
+        onTap: () => widget.onOpenUser(u.id),
         title: Text(u.fullName ?? u.email),
         subtitle: Text(
           '${u.email} · ${userRoleLabel(u.role)}${u.isProvider ? ' · مزوّد خدمة' : ''}',
         ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: u.role == 'admin'
-                  ? 'إزالة صلاحية المشرف'
-                  : 'منح صلاحية المشرف',
-              icon: Icon(
-                Icons.admin_panel_settings,
-                color: u.role == 'admin' ? Colors.deepPurple : null,
-              ),
-              onPressed: () => _toggleRole(u),
-            ),
-            Switch(
-              value: u.isActive,
-              onChanged: (_) => _toggleActive(u),
-            ),
-          ],
+        trailing: Switch(
+          value: u.isActive,
+          onChanged: (_) => _toggleActive(u),
         ),
       ),
     );
@@ -384,16 +456,12 @@ class _UsersTabState extends _PagedTabState<_UsersTab, AdminUser> {
 
   Future<void> _toggleActive(AdminUser u) =>
       runAction(() => widget.admin.setUserActive(u.id, !u.isActive));
-
-  Future<void> _toggleRole(AdminUser u) {
-    final newRole = u.role == 'admin' ? 'user' : 'admin';
-    return runAction(() => widget.admin.setUserRole(u.id, newRole));
-  }
 }
 
 class _ServicesTab extends StatefulWidget {
   final AdminService admin;
-  const _ServicesTab({required this.admin});
+  final void Function(int serviceId) onOpenService;
+  const _ServicesTab({required this.admin, required this.onOpenService});
 
   @override
   State<_ServicesTab> createState() => _ServicesTabState();
@@ -408,17 +476,38 @@ class _ServicesTabState extends _PagedTabState<_ServicesTab, AdminServiceListing
   int idOf(AdminServiceListing service) => service.id;
 
   @override
+  String get searchHint => 'ابحث باسم الخدمة أو رقم المزوّد...';
+
+  @override
+  String searchTextOf(AdminServiceListing s) => '${s.title} ${s.providerId}';
+
+  @override
   Widget buildRow(BuildContext context, AdminServiceListing s) {
     final suspended = s.status == 'suspended';
     return Card(
       child: ListTile(
+        key: Key('admin-service-${s.id}'),
+        onTap: () => widget.onOpenService(s.id),
         title: Text(s.title),
         subtitle: Text(
           '${formatPrice(s.price)} · ${serviceStatusLabel(s.status)} · مزوّد #${s.providerId}',
         ),
-        trailing: TextButton(
-          onPressed: () => _setStatus(s, suspended ? 'active' : 'suspended'),
-          child: Text(suspended ? 'إعادة تفعيل' : 'إيقاف'),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              onPressed: () => _setStatus(s, suspended ? 'active' : 'suspended'),
+              child: Text(suspended ? 'إعادة تفعيل' : 'إيقاف'),
+            ),
+            IconButton(
+              tooltip: 'حذف الخدمة',
+              icon: const Icon(
+                Icons.delete_outline,
+                color: AdminColors.redSoft,
+              ),
+              onPressed: () => _confirmDelete(s),
+            ),
+          ],
         ),
       ),
     );
@@ -426,4 +515,37 @@ class _ServicesTabState extends _PagedTabState<_ServicesTab, AdminServiceListing
 
   Future<void> _setStatus(AdminServiceListing s, String status) =>
       runAction(() => widget.admin.setServiceStatus(s.id, status));
+
+  /// Deleting a listing cannot be undone, so it is always confirmed first —
+  /// unlike «إيقاف», which the provider's listing recovers from.
+  Future<void> _confirmDelete(AdminServiceListing s) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف الخدمة؟'),
+        content: Text('سيتم حذف «${s.title}» نهائياً ولا يمكن التراجع.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'حذف',
+              style: TextStyle(
+                color: AdminColors.redSoft,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await runAction(() async {
+      await widget.admin.deleteService(s.id);
+      showMessage('تم حذف الخدمة.');
+    });
+  }
 }
