@@ -291,11 +291,13 @@ class _ExchangeRequestDetailScreenState
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
                 const SizedBox(height: 8),
-                if (_proposalsOnThisRequest.isEmpty)
-                  const Text("لم يصل أي اقتراح بعد.")
-                else
+                if (_proposalsOnThisRequest.isNotEmpty)
                   for (final p in _proposalsOnThisRequest)
-                    _proposalCard(p, showActions: p.isPending && r.isOpen),
+                    _proposalCard(p, showActions: p.isPending && r.isOpen)
+                else if (r.isMatched)
+                  _reciprocalMatchBanner()
+                else
+                  const Text("لم يصل أي اقتراح بعد."),
               ] else if (_myAcceptedProposal != null) ...[
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -434,6 +436,41 @@ class _ExchangeRequestDetailScreenState
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Shown on my own request when it is «محجوز» but holds no proposals at
+  /// all. That happens when the swap went through a proposal *I* sent on the
+  /// other side's request: the backend closes my request too, as the
+  /// reciprocal half of the same swap, and the accepted proposal sits on
+  /// their request — so the booking button is on their request's screen, not
+  /// mine. Nothing here links the two, because the backend stores no link
+  /// (see ExchangeRequestModel.isMatched), so this points the way instead of
+  /// guessing which sent proposal it was.
+  ///
+  /// Before this, the screen printed "لم يصل أي اقتراح بعد" under a «محجوز»
+  /// badge: two statements that contradict each other and read as a bug.
+  Widget _reciprocalMatchBanner() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.swap_horiz, color: Colors.blue),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              "تمّ هذا الطلب عبر اقتراح أرسلته على طلب الطرف الآخر، "
+              "فلم يصل إلى طلبك أي اقتراح. تجد زر حجز الموعد في تفاصيل "
+              "طلبه، من تبويب «العروض المرسلة».",
+            ),
+          ),
+        ],
       ),
     );
   }

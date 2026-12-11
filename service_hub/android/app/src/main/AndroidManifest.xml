@@ -2,10 +2,22 @@
     <!-- Needed for the "nearby services" geo search (GET /search/services). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <!--
+      usesCleartextTraffic: the backend is reached over plain http:// on a
+      local network (see lib/core/config/api_config.dart), and Android 9+
+      blocks that by default. Without this a release APK installs and opens
+      fine but every request fails — which `flutter run` hides, because the
+      cable setup reaches the server through localhost, and localhost is the
+      one address exempt from the block.
+
+      REMOVE THIS once the backend is served over https from a real host: it
+      permits cleartext to any address, not just the development machine.
+    -->
     <application
         android:label="Mahara"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

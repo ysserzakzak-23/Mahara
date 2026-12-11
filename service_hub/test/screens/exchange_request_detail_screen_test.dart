@@ -201,6 +201,55 @@ void main() {
       expect(find.text('لم يصل أي اقتراح بعد.'), findsOneWidget);
     });
 
+    // A request of mine can be matched while holding no proposals: that is
+    // what happens when a proposal *I* sent on someone else's request is
+    // accepted, because the backend closes my request as the reciprocal
+    // half of the same swap. The booking button then sits on their
+    // request's screen, and this one used to claim no proposal had
+    // arrived — under a «محجوز» badge, which reads as a bug.
+    testWidgets('matched with no proposals says where the booking is',
+        (tester) async {
+      await _open(
+        tester,
+        _backend(),
+        request: exchangeRequestNoAvatar(status: 'matched'),
+      );
+
+      expect(
+        find.textContaining('تمّ هذا الطلب عبر اقتراح أرسلته'),
+        findsOneWidget,
+      );
+      expect(find.text('لم يصل أي اقتراح بعد.'), findsNothing);
+    });
+
+    // Withdrawn, not swapped: there is no booking to point at, so the
+    // plain line is still the right thing to show.
+    testWidgets('closed with no proposals keeps the plain line',
+        (tester) async {
+      await _open(
+        tester,
+        _backend(),
+        request: exchangeRequestNoAvatar(status: 'closed'),
+      );
+
+      expect(find.text('لم يصل أي اقتراح بعد.'), findsOneWidget);
+      expect(find.textContaining('تمّ هذا الطلب عبر اقتراح'), findsNothing);
+    });
+
+    // The banner is for an empty matched request only: once a proposal is
+    // on it, that proposal (and its booking button) is the real answer.
+    testWidgets('matched WITH a proposal shows the proposal, not the banner',
+        (tester) async {
+      await _open(
+        tester,
+        _backend(received: [exchangeProposalNoAvatar(status: 'accepted')]),
+        request: exchangeRequestNoAvatar(status: 'matched'),
+      );
+
+      expect(find.textContaining('تمّ هذا الطلب عبر اقتراح'), findsNothing);
+      expect(find.text('احجز موعداً مع Sara Hassan'), findsOneWidget);
+    });
+
     testWidgets('lists direct matches', (tester) async {
       final other = exchangeRequestNoAvatar(
         id: 8, ownerId: 30, ownerName: 'Omar Khaled', offeredTitle: 'Plumbing help',

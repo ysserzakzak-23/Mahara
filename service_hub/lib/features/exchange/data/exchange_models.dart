@@ -36,6 +36,14 @@ class ExchangeRequestModel {
 
   bool get isOpen => status == 'open';
 
+  /// The exchange went through. Note this does NOT imply a proposal was
+  /// accepted *on this request*: when the owner's own proposal on someone
+  /// else's request is accepted, the backend closes this request too as the
+  /// reciprocal half of the same swap (exchange_service._reciprocal_requests).
+  /// Such a request is matched while holding no proposals at all, which is
+  /// why the detail screen has to tell the two cases apart.
+  bool get isMatched => status == 'matched';
+
   String get wantedCategoryLabel =>
       (wantedCategory.isOther &&
               (wantedCustomCategoryLabel?.trim().isNotEmpty ?? false))
